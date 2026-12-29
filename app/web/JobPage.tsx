@@ -72,7 +72,7 @@ function Approve({ j, reload }: { j: JobFull; reload: () => Promise<void> }) {
       {a === 'plan' && d.plan_view && <Plan v={d.plan_view} tick={tick} say={say} />}
       {a === 'teaser' && d.view_teaser && <div className="split"><Clip id={d.view_teaser.file} label="Teaser" /><div><p className="lead">Short pieces of the first reel, with the voice, music and every kind of effect. Say yes and the 3 full reels are made.</p>{d.view_teaser.note && <Note tone="bad">{d.view_teaser.note}</Note>}<p className="muted">Pieces from: {d.view_teaser.parts.map((p) => `${secs(p[0])}–${secs(p[1])}`).join(', ')}. The jumps between pieces are only in the teaser.</p></div></div>}
       <div className="reply">
-        <Field label={a === 'audio' ? 'Anything to change in the sound?' : 'Tell Krishnan what to change'}><textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} placeholder={a === 'audio' ? 'For example: music a little lower' : 'For example: make the opening faster'} /></Field>
+        <Field label={a === 'audio' ? 'Anything to change in the sound?' : 'Tell Krishnan what to change'}><textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder={a === 'audio' ? 'For example: music a little lower' : 'For example: make the opening faster'} /></Field>
         <div className="btns">
           <Act kind="main" disabled={wrote} run={send('approve')}>{a === 'teaser' ? 'Yes, make the 3 reels' : changed && a !== 'ideas' ? 'Approve with these ticks' : 'Approve'}</Act>
           <Act disabled={!wrote && !(changed && a !== 'teaser')} run={send('revise')}>Send changes and show me again</Act>
