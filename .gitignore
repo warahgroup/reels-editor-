@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.wrangler/
+.venv/
+__pycache__/
+*.pyc
+.dev.vars
+.env
+/tmp/
+engine/overlay/build/
+test-results/
+wrangler.deploy.jsonc

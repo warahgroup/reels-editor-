@@ -1,0 +1,2 @@
+{ "name": "Reel Sabha", "short_name": "Reel Sabha", "start_url": "/", "display": "standalone", "background_color": "#f8f4ea", "theme_color": "#0d3b3e",
+  "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }] }

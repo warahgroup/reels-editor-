@@ -1,0 +1,34 @@
+{
+  "name": "sabha-overlay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bundle": "node bundle.mjs",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource/anton": "^6.0.1",
+    "@fontsource/baloo-2": "^6.0.1",
+    "@fontsource/baloo-thambi-2": "^6.0.1",
+    "@fontsource/caveat-brush": "^6.0.0",
+    "@fontsource/kalam": "^6.0.0",
+    "@fontsource/kavivanar": "^6.0.0",
+    "@fontsource/lora": "^6.0.1",
+    "@fontsource/mukta-malar": "^6.0.0",
+    "@fontsource/noto-sans-devanagari": "^6.0.0",
+    "@fontsource/noto-sans-tamil": "^6.0.0",
+    "@fontsource/noto-serif-devanagari": "^6.0.0",
+    "@fontsource/noto-serif-tamil": "^6.0.0",
+    "@fontsource/playfair-display": "^6.0.1",
+    "@fontsource/poppins": "^6.0.0",
+    "@remotion/bundler": "4.0.552",
+    "@remotion/renderer": "4.0.552",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "4.0.552"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "typescript": "^7.1.2"
+  }
+}
