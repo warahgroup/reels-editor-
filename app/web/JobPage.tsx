@@ -111,7 +111,7 @@ function Plan({ v, tick, say }: { v: NonNullable<JobFull['docs']['plan_view']>; 
           <span className="thumb" style={{ backgroundImage: `url(${raw(v.sheet)})`, backgroundSize: `${10 * 100}% auto`, backgroundPosition: `${((n % 10) / 9) * 100}% ${v.shots.length > 10 ? (Math.floor(n / 10) / (Math.ceil(v.shots.length / 10) - 1)) * 100 : 0}%` }}><input type="checkbox" {...tick(s.id)} aria-label={`Keep the shot at ${secs(s.s)}`} /></span>
           <span className="cap"><Time s={s.s} e={s.e} /><b>{s.said || 'Music'}</b><span className="muted">{s.what}{s.from ? ` (${s.from})` : ''}. {s.effect}{s.speed < 0.99 ? ', slowed down' : ''}.</span></span>
         </label>))}</div>
-      <button type="button" className="btn small" onClick={() => { const b = URL.createObjectURL(new Blob([JSON.stringify(v, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = b; a.download = 'timeline.json'; a.click(); URL.revokeObjectURL(b); }}>Download the timeline file</button>
+      <button type="button" className="btn small start" onClick={() => { const b = URL.createObjectURL(new Blob([JSON.stringify(v, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = b; a.download = 'timeline.json'; a.click(); URL.revokeObjectURL(b); }}>Download the timeline file</button>
     </>
   );
 }
@@ -120,7 +120,7 @@ function Item({ i, tick, say }: { i: PlanItem; tick: Tick; say: Say }) {
   const [open, setOpen] = useState(false);
   return (
     <article className={`item ${t.checked ? '' : 'off'}`}>
-      {i.preview && <video src={raw(i.preview)} controls playsInline preload="metadata" loop aria-label={`Preview: ${i.title}`} />}
+      {i.preview && <video src={raw(i.preview) + '#t=0.8'} controls playsInline preload="metadata" loop aria-label={`Preview: ${i.title}`} />}
       <div className="body">
         <label className="tick"><input type="checkbox" {...t} /><span><b>{i.title}</b><span className="muted">{i.kind}{i.e > i.s ? <>, <Time s={i.s} /></> : ''}{i.user ? ', your request' : ''}</span></span></label>
         {i.said && <p className="quote">“{i.said}”</p>}

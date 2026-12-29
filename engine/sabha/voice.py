@@ -82,6 +82,9 @@ TRANSCRIPT
             for f in o.get("fixes", []):
                 if 0 <= int(f["i"]) < len(words) and str(f["w"]).strip():
                     words[int(f["i"])]["w"] = str(f["w"]).strip()
+            # Plain filler sounds always go, even if the model missed one.
+            covered = {i for c in o["cuts"] for i in range(c["from"], c["to"] + 1)}
+            o["cuts"] = sorted([*o["cuts"], *(c for c in cuts if c["why"] == "filler sound" and c["from"] not in covered)], key=lambda c: c["from"])
             cuts, questions, lang = o["cuts"], [int(q) for q in o.get("questions", []) if 0 <= int(q) < len(words)], o.get("language", lang)
             job.say("voice", "supervisor", f"Checked every word. {len(cuts)} bits to cut.", "Cuts: " + ("; ".join(f"“{' '.join(w['w'] for w in words[c['from']:c['to']+1])}” ({c['why']})" for c in cuts) or "none"))
         except NoAI as e:
