@@ -169,18 +169,25 @@ PRICE = re.compile(r"(?:₹|rs\.?\s*|inr\s*)\s?[\d,]+|\b[\d,]{2,}\s*(?:rupees|rs
 def hook_lines(job):
     """Three opening lines from what is really said and known. Nothing is invented."""
     v, k = job.doc("voice"), job.brand["kit"]
-    ph = v["phrases"]
     clean = lambda s: re.sub(r"[.,;:।]+$", "", s.strip())
-    first = clean(" ".join(p["text"] for p in ph[:2]))
-    if len(first.split()) > 8:
-        first = clean(ph[0]["text"])
-    q = next((clean(p["text"]) for p in ph if p["q"]), None)
-    offer = next((clean(p["text"]) for p in ph if PRICE.search(p["said"])), None)
-    out = [first]
-    for x in (q, offer, clean(k.get("tagline") or ""), *(clean(p["text"]) for p in sorted(ph, key=lambda p: -len(p["text"]))[:4]), job.brand["name"]):
-        if x and x not in out:
-            out.append(x)
-    return (out + [first, first])[:3]
+    # Whole sentences only: half a sentence makes no sense as an opening.
+    sents, cur = [], []
+    for p in v["phrases"]:
+        cur.append(p)
+        if re.search(r"[.?!।]$", p["said"].strip()):
+            sents.append(cur)
+            cur = []
+    sents += [cur] if cur else []
+    rows = [{"text": clean(" ".join(p["text"] for p in x)), "q": any(p["q"] for p in x), "offer": any(PRICE.search(p["said"]) for p in x)} for x in sents]
+    n = lambda r: len(r["text"].split())
+    short = [r for r in rows if 2 <= n(r) <= 10] or [{"text": clean(p["text"]), "q": p["q"], "offer": bool(PRICE.search(p["said"]))} for p in v["phrases"]]
+    ranked = [*(r for r in short if r["q"]), *(r for r in short if r["offer"]), clean(k.get("tagline") or ""), *sorted(short, key=lambda r: abs(n(r) - 6)), job.brand["name"]]
+    out = []
+    for r in ranked:
+        t = r if isinstance(r, str) else r["text"]
+        if t and t not in out:
+            out.append(t)
+    return (out * 3)[:3]
 
 
 def auto_plan(job: Job):

@@ -1,11 +1,13 @@
 """Small ffmpeg helpers used by every agent."""
 import json
+import os
 import subprocess
 from pathlib import Path
 
 FPS = 30
 W, H = 1080, 1920
 SR = 48000
+CPUS = int(os.environ.get("SABHA_CPUS") or os.cpu_count() or 2)  # a cloud container sees the whole host, so it is told its share
 
 
 class MediaError(Exception):

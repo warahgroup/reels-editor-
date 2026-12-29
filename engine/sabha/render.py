@@ -11,11 +11,11 @@ import numpy as np
 
 from . import audio, geometry
 from .app_client import Job
-from .media import FPS, H, SR, W, ff, ff_text, probe, run, sdr
+from .media import CPUS, FPS, H, SR, W, ff, ff_text, probe, run, sdr
 
 HERE = Path(__file__).resolve().parent.parent
 PRE, POST = 0.12, 0.20  # a transition starts a little before the cut and ends a little after
-cv2.setNumThreads(max(1, min(4, (os.cpu_count() or 2))))
+cv2.setNumThreads(max(1, min(4, CPUS)))
 fr = lambda t: int(round(t * FPS))
 ease = lambda x: x * x * (3 - 2 * x)
 out_back = lambda x: 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2
@@ -79,7 +79,7 @@ def fix_shots(job: Job, plan, segs):
         tmp.unlink()
         job.save("fixed", done)
     if todo:
-        job.say("fixer", "brain", f"{len(todo)} shots cleaned up.", f"{notes['steadied']} steadied, {notes['brightened']} light corrected, {notes['cleaned']} cleaned of grain. The rest only needed trimming.")
+        job.say("fixer", "brain", f"{len(todo)} shots checked.", (", ".join(f"{v} {k}" for k, v in {"steadied": notes["steadied"], "light corrected": notes["brightened"], "cleaned of grain": notes["cleaned"]}.items() if v) or "Nothing needed repair") + f". {len(todo)} shots checked.")
     return done
 
 
@@ -475,7 +475,7 @@ def overlays(jobs, workdir: Path):
     """Draw text layers with Remotion. Many short clips are split over two browsers."""
     if not jobs:
         return
-    if len(jobs) > 3 and (os.cpu_count() or 1) >= 4:
+    if len(jobs) > 3 and CPUS >= 4:
         with ThreadPoolExecutor(2) as ex:
             list(ex.map(lambda k: _overlays(jobs[k::2], workdir, 2), range(2)))
     else:
@@ -484,7 +484,7 @@ def overlays(jobs, workdir: Path):
 
 def _overlays(jobs, workdir, share=1):
     f = workdir / f"overlay_{os.getpid()}_{id(jobs)}.json"
-    f.write_text(json.dumps({"jobs": jobs, "concurrency": int(os.environ.get("SABHA_OVERLAY_THREADS") or max(1, (os.cpu_count() or 2) // share - (share == 1)))}))
+    f.write_text(json.dumps({"jobs": jobs, "concurrency": int(os.environ.get("SABHA_OVERLAY_THREADS") or max(1, CPUS // share - (share == 1)))}))
     p = subprocess.run(["node", str(HERE / "overlay/render.mjs"), str(f)], capture_output=True)
     if p.returncode:
         raise RuntimeError("text layer failed: " + p.stderr.decode(errors="replace")[-800:])
@@ -532,7 +532,7 @@ def previews(job: Job, plan, items):
         v = reels[i["reel"]].video(a, b, job.dir / f"pv_{i['id']}_v.mp4", job.dir / f"pv_{i['id']}.mov", 25, "veryfast")
         w = audio.save(job.dir / f"pv_{i['id']}.wav", snd[int(a / FPS * SR) : int(b / FPS * SR)])
         i["preview"] = job.upload(mux(v, w, job.dir / f"pv_{i['id']}.mp4"), "preview", meta={"item": i["id"]})
-    with ThreadPoolExecutor(max(1, min(4, (os.cpu_count() or 2) - 1))) as ex:
+    with ThreadPoolExecutor(max(1, min(4, CPUS - 1))) as ex:
         list(ex.map(one, todo))
 
 

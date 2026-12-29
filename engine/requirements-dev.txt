@@ -1,0 +1,5 @@
+# For running the engine on your own computer:  uv pip install -r requirements.txt -r requirements-dev.txt
+faster-whisper==1.2.1
+uvicorn
+pytest
+modal==1.7.1

@@ -1,6 +1,7 @@
 """Gemini (sees video, hears audio) and OpenRouter (text only). Every call is priced and capped."""
 import base64
 import json
+import os
 import mimetypes
 import re
 import time
@@ -10,7 +11,7 @@ import requests
 
 from .app_client import Job, StopJob
 
-GEM = "https://generativelanguage.googleapis.com"
+GEM = os.environ.get("GEMINI_BASE", "https://generativelanguage.googleapis.com")  # changed only by tests
 INLINE_LIMIT = 14 * 1024 * 1024
 
 
@@ -109,11 +110,13 @@ class LLM:
                 e = r.json()["error"]
                 msg, status = e.get("message", ""), e.get("status", "")
             except (ValueError, KeyError):
-                msg, status = r.text[:200], ""
+                e, msg, status = {}, r.text[:200], ""
             if "API key" in msg or r.status_code in (401, 403):
                 raise StopJob("Gemini refused the key. Check it in Settings, then press Retry. " + msg[:160])
             if r.status_code == 404:
                 raise StopJob(f"Gemini does not know this model name: {path.split('/')[-1].split(':')[0]}. Change it in Settings, then press Retry.")
+            if r.status_code == 429 and re.search(r"free_tier|free tier|limit: 0\b", json.dumps(e) if isinstance(e, dict) else msg, re.I):
+                raise StopJob(f"This Gemini key is on the free plan, which does not allow enough use of {path.split('/')[-1].split(':')[0]}. Turn on billing at aistudio.google.com, then press Retry.")
             if r.status_code == 429 and re.search(r"billing|credit|prepay|spend", msg, re.I):
                 raise StopJob("Gemini says the account has a billing or credit problem. " + msg[:200])
             if r.status_code < 500 and r.status_code != 429:

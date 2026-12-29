@@ -2,7 +2,7 @@
 import numpy as np
 
 W, H = 1080, 1920
-# Where Instagram draws nothing over the reel. Sources: docs/PLAYBOOK-SOURCES.md
+# Where Instagram draws nothing over the reel. Sources: app/shared/playbook.ts
 SAFE = {"top": 270, "bottom": 1920 - 672, "side": 65, "rail_x": 1080 - 227, "rail_y": 1152}
 
 

@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "bundle": "node bundle.mjs",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "browser": "node -e \"import('@remotion/renderer').then(r=>r.ensureBrowser())\""
   },
   "dependencies": {
     "@fontsource/anton": "^6.0.1",

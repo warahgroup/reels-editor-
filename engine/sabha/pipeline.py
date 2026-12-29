@@ -255,7 +255,7 @@ class Flow:
         render.fix_shots(j, plan, segs)
         self.rest("fixer")
         self.work("colour", "Grading every shot")
-        self.work("sound", "Placing whooshes and hits")
+        self.work("sound", "Placing sounds")
         self.work("brain", "Making the teaser")
         j.say("sound", "brain", f"{len(plan['sfx'])} sounds placed, all under the voice.")
         out, rng = render.teaser(j, plan)
@@ -290,7 +290,7 @@ class Flow:
         render.fix_shots(j, plan, segs)
         self.rest("fixer")
         self.work("colour", "Grading every shot")
-        self.work("sound", "Mixing the final sound")
+        self.work("sound", "Final sound mix")
         self.work("brain", "Making the reels" if len(which) > 1 else "Making the reel")
         j.save("plan", plan)
         j.flush()  # the render workers load the plan from the app

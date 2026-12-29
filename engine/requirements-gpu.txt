@@ -1,0 +1,8 @@
+# torch 2.6 brings the CUDA 12 libraries that faster-whisper also uses,
+# and is the last line whose torchaudio still saves files the way Demucs expects.
+torch==2.6.0
+torchaudio==2.6.0
+demucs==4.0.1
+faster-whisper==1.2.1
+soundfile==0.14.0
+requests==2.34.2

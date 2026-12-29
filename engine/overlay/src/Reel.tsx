@@ -45,12 +45,13 @@ function Captions({ p }: { p: Props }) {
               const w = l.words[k];
               const pop = spring({ frame: (t - w.s + 0.03) * fps, fps, config: { damping: 13, stiffness: 260, mass: 0.6 } });
               const now = t >= w.s - 0.03 && t < w.e + 0.05;
-              const st: CSSProperties = { display: 'inline-block', marginRight: m < r.length - 1 ? '0.34em' : 0 };
+              // `margin` is always set whole: mixing it with marginRight loses the gap when React reuses a word.
+              const st: CSSProperties = { display: 'inline-block', margin: m < r.length - 1 ? '0 0.34em 0 0' : '0' };
               if (c.style === 'pop') { st.transform = `scale(${0.6 + 0.4 * pop})`; st.opacity = Math.min(1, pop * 1.6); }
               if (c.style === 'karaoke' && now) { st.color = primary; st.transform = 'scale(1.06)'; }
-              if (w.hl && !box) { st.color = primary; st.transform = `scale(${(c.style === 'pop' ? 0.6 + 0.4 * pop : 1) * 1.12})`; st.margin = '0 0.44em 0 0.16em'; }
+              if (w.hl && !box) { st.color = primary; st.transform = `scale(${(c.style === 'pop' ? 0.6 + 0.4 * pop : 1) * 1.12})`; st.margin = m < r.length - 1 ? '0 0.44em 0 0.16em' : '0 0 0 0.16em'; }
               if (w.hl && box) st.textDecoration = 'underline';
-              return <span key={k} style={st}>{words[k]}</span>;
+              return <span key={`${i}-${k}`} style={st}>{words[k]}</span>;
             })}
           </div>
         ))}
@@ -155,7 +156,7 @@ function EndCard({ p }: { p: Props }) {
   const { size } = layout(name, f, 900, 124, 2, 60);
   const cta = b.cta || (b.whatsapp && !b.phone ? 'WhatsApp us today' : b.phone ? 'Call now' : 'Message us today');
   const one = b.phone && b.whatsapp && b.phone.replace(/\D/g, '') === b.whatsapp.replace(/\D/g, '');
-  const rows = [b.phone && ['phone', b.phone + (one ? ' (Call or WhatsApp)' : '')], b.whatsapp && !one && ['chat', b.whatsapp], b.location && ['pin', b.location]].filter(Boolean) as [string, string][];
+  const rows = [b.phone && ['phone', b.phone, one ? 'Call or WhatsApp' : ''], b.whatsapp && !one && ['chat', b.whatsapp, 'WhatsApp'], b.location && ['pin', b.location, '']].filter(Boolean) as [string, string, string][];
   return (
     <AbsoluteFill style={{ clipPath: `circle(${wipe * 125}% at 50% 40%)` }}>
       <AbsoluteFill style={{ background: `${dark}D6` }} />
@@ -164,10 +165,10 @@ function EndCard({ p }: { p: Props }) {
         <div style={{ fontFamily: f.family, fontWeight: f.weight, fontSize: size, lineHeight: f.line, color: '#fff', textAlign: 'center', transform: `translateY(${(1 - at(6)) * 50}px)`, opacity: at(6) }}>{b.name}</div>
         <div style={{ fontFamily: f.family, fontWeight: f.weight, fontSize: layout(cta.split(' '), f, 780, 78, 1, 40).size, lineHeight: f.line, background: primary, color: on(primary, dark), padding: '18px 54px', borderRadius: 24, transform: `scale(${at(11) * (1 + 0.02 * Math.sin(Math.max(0, frame - 24) / 5))})` }}>{cta}</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20, alignItems: 'flex-start' }}>
-          {rows.map(([k, v], i) => (
+          {rows.map(([k, v, note], i) => (
             <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 22, opacity: at(16 + i * 4), transform: `translateX(${(1 - at(16 + i * 4)) * -60}px)` }}>
-              <svg viewBox="0 0 24 24" width={58} height={58} style={{ background: accent, borderRadius: 16, padding: 11, flexShrink: 0 }}><path d={ICON[k]} fill={on(accent, dark)} /></svg>
-              <span style={{ fontFamily: PLAIN, fontWeight: 700, fontSize: v.length > 28 ? 36 : 48, lineHeight: 1.3, color: '#fff' }}>{v}</span>
+              <svg viewBox="0 0 24 24" width={76} height={76} style={{ background: accent, borderRadius: 20, padding: 15, flexShrink: 0 }}><path d={ICON[k]} fill={on(accent, dark)} /></svg>
+              <span style={{ fontFamily: PLAIN, fontWeight: 700, fontSize: v.length > 28 ? 42 : 58, lineHeight: 1.2, color: '#fff' }}>{v}{note && <span style={{ display: 'block', fontSize: 34, fontWeight: 600, opacity: 0.85 }}>{note}</span>}</span>
             </div>
           ))}
         </div>

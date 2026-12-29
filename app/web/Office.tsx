@@ -15,18 +15,18 @@ const ORDER: AgentId[] = ['supervisor', 'voice', 'music', 'style', 'footage', 'c
 function room(tall: boolean): Room {
   const seats = {} as Record<AgentId, XY>;
   if (tall) {
-    seats.brain = { x: 320, y: 338 };
-    ORDER.forEach((id, i) => { seats[id] = { x: 112 + (i % 3) * 208, y: 494 + Math.floor(i / 3) * 152 }; });
-    seats.writer = { x: 320, y: 494 + 4 * 152 };
-    return { w: 640, h: 1530, seats, hall: { x: 320, y: 1370, rx: 270, ry: 104 }, wall: 190, tv: { x: 320, y: 22, w: 250, h: 142 } };
+    seats.brain = { x: 320, y: 344 };
+    ORDER.forEach((id, i) => { seats[id] = { x: 112 + (i % 3) * 208, y: 510 + Math.floor(i / 3) * 172 }; });
+    seats.writer = { x: 320, y: 510 + 4 * 172 };
+    return { w: 640, h: 1610, seats, hall: { x: 320, y: 1450, rx: 270, ry: 104 }, wall: 190, tv: { x: 320, y: 22, w: 250, h: 142 } };
   }
-  seats.brain = { x: 450, y: 322 };
+  seats.brain = { x: 450, y: 338 };
   ORDER.forEach((id, i) => {
     const r = i < 5 ? 0 : i < 9 ? 1 : 2;
     const k = r === 0 ? i : r === 1 ? i - 5 : i - 9;
-    seats[id] = { x: r === 0 ? 100 + k * 176 : 188 + k * 176, y: 470 + r * 146 };
+    seats[id] = { x: r === 0 ? 100 + k * 176 : 188 + k * 176, y: 494 + r * 188 };
   });
-  return { w: 1320, h: 800, seats, hall: { x: 1096, y: 520, rx: 172, ry: 150 }, wall: 178, tv: { x: 450, y: 18, w: 250, h: 142 } };
+  return { w: 1320, h: 918, seats, hall: { x: 1106, y: 610, rx: 160, ry: 142 }, wall: 178, tv: { x: 450, y: 18, w: 250, h: 142 } };
 }
 const hallSeat = (r: Room, i: number, n: number): XY => {
   const a = -Math.PI / 2 + (i / n) * Math.PI * 2;
@@ -174,11 +174,11 @@ export function Office({ data, owner, speak, onPick, picked }: { data: OfficeDat
                 <span className={m?.left ? 'flip' : ''}><Person id={c.id} asleep={asleep} /></span>
                 {asleep && <span className="zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>}
               </button>
-              <div className={`desk ${c.id === 'brain' ? 'boss' : ''} ${s.state === 'working' ? 'lit' : ''}`} style={{ left: seat.x, top: seat.y, zIndex: Math.round(seat.y) + 1 }}>
+              <div className={`desk ${c.id === 'brain' ? 'boss' : ''} ${s.state === 'working' ? 'lit' : ''} ${asleep || m ? 'shut' : ''}`} style={{ left: seat.x, top: seat.y, zIndex: Math.round(seat.y) + 1 }}>
                 <span className="laptop" /><span className="plate"><b>{c.name}</b><small lang="ta">{c.tamil}</small><em>{c.role}</em></span>
               </div>
-              {s.topic && !(text?.who === c.id) && <div className={`topic ${s.state}`} style={{ left: at.x, top: at.y - (c.id === 'brain' ? 128 : 108), zIndex: 2000, transitionDuration: `${m?.ms ?? 0}ms` }}>{s.topic}</div>}
-              {text?.who === c.id && <div className="bubble" role="status" style={{ left: Math.max(120, Math.min(R.w - 120, at.x)), top: at.y - (c.id === 'brain' ? 126 : 106), zIndex: 3000 }}>{text.text}</div>}
+              {s.topic && !(text?.who === c.id) && <div className={`topic ${s.state}`} style={{ left: at.x, top: at.y - (c.id === 'brain' ? 150 : 131), zIndex: 2000, transitionDuration: `${m?.ms ?? 0}ms` }}>{s.topic}</div>}
+              {text?.who === c.id && <div className="bubble" role="status" style={{ left: Math.max(120, Math.min(R.w - 120, at.x)), top: at.y - (c.id === 'brain' ? 148 : 129), zIndex: 3000 }}>{text.text}</div>}
             </div>
           );
         })}

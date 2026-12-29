@@ -59,13 +59,18 @@ export async function testKey(env: Env, name: KeyName, key: string): Promise<{ o
   const s = await getSettings(env);
   try {
     if (name === 'GEMINI_API_KEY') {
-      const r = await fetch(`${gem}/v1beta/models/${s.model_lite}:generateContent`, {
+      const ask = (model: string) => fetch(`${gem}/v1beta/models/${model}:generateContent`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK' }] }] }),
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }] }),
       });
-      if (r.ok) return { ok: true, message: 'Gemini key works.' };
-      const e = parseErr(await r.text());
-      return { ok: false, message: `Gemini refused the key (${r.status}). ${e}` };
+      const r = await ask(s.model_lite);
+      if (!r.ok) return { ok: false, message: `Gemini refused the key (${r.status}). ${parseErr(await r.text())}` };
+      // A key on the free plan works for the small model but not for the ones that watch video and plan.
+      for (const m of new Set([s.model_watch, s.model_brain])) {
+        const t = await ask(m);
+        if (!t.ok) return { ok: true, message: `Key saved, but it cannot use ${m} (${t.status}). ${t.status === 429 ? 'Turn on billing in Google AI Studio, or jobs will stop at the first AI step.' : parseErr(await t.text())}` };
+      }
+      return { ok: true, message: 'Gemini key works for every model the team uses.' };
     }
     const req: Record<string, [string, RequestInit]> = {
       OPENROUTER_API_KEY: ['https://openrouter.ai/api/v1/key', { headers: { authorization: 'Bearer ' + key } }],

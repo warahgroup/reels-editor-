@@ -8,14 +8,11 @@ import numpy as np
 from .media import FPS, ff, probe, run
 
 
-@functools.lru_cache(1)
-def _whisper():
+@functools.lru_cache(2)
+def _whisper(gpu):
     from faster_whisper import WhisperModel
     name = os.environ.get("SABHA_WHISPER", "large-v3")
-    try:
-        return WhisperModel(name, device="cuda", compute_type="float16")
-    except (RuntimeError, ValueError):
-        return WhisperModel(name, device="cpu", compute_type="int8")
+    return WhisperModel(name, device="cuda", compute_type="float16") if gpu else WhisperModel(name, device="cpu", compute_type="int8")
 
 
 def transcribe(path, names="") -> dict:
@@ -23,10 +20,23 @@ def transcribe(path, names="") -> dict:
     import subprocess
     # Decoded here rather than by faster-whisper, whose reader breaks with newer PyAV versions.
     raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-nostdin", "-i", str(path), "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], capture_output=True, check=True).stdout
-    segs, info = _whisper().transcribe(np.frombuffer(raw, np.float32), word_timestamps=True, beam_size=5, hotwords=names or None, condition_on_previous_text=False, vad_filter=True, vad_parameters={"min_silence_duration_ms": 400})
+    audio = np.frombuffer(raw, np.float32)
+
+    def go(gpu):
+        segs, info = _whisper(gpu).transcribe(audio, word_timestamps=True, beam_size=5, hotwords=names or None, condition_on_previous_text=False, vad_filter=True, vad_parameters={"min_silence_duration_ms": 400})
+        return list(segs), info
+    try:
+        segs, info = go(True)
+    except (RuntimeError, ValueError):  # no graphics card, or its libraries did not load
+        segs, info = go(False)
     words = []
     for s in segs:
         for w in s.words or []:
+            # A piece with no space before it belongs to the last word: "20" + "%", "one" + "-tier".
+            if words and w.word and not w.word[0].isspace() and w.start - words[-1]["e"] < 0.25:
+                words[-1]["w"] += w.word.strip()
+                words[-1]["e"] = round(max(float(w.end), words[-1]["e"]), 3)
+                continue
             words.append({"w": w.word.strip(), "s": round(float(w.start), 3), "e": round(max(float(w.end), float(w.start) + 0.04), 3), "p": round(float(w.probability), 2)})
     # Word times must move forward, or cuts would overlap.
     for a, b in zip(words, words[1:]):
