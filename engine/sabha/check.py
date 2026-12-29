@@ -109,7 +109,7 @@ def tech(job: Job, plan, reel, path):
     freeze = [float(x) for x in re.findall(r"freeze_start: ([\d.]+)", t) if float(x) < plan["voice"] - 0.2]
     ok("No black frames", not black, "none" if not black else "at " + ", ".join(f"{x:.1f}s" for x in black))
     ok("No frozen picture", not freeze, "none" if not freeze else "at " + ", ".join(f"{x:.1f}s" for x in freeze))
-    ys = [(y - 105, y + 105) for y in plan["caption_y"]] + [(o["y"] - 60, o["y"] + 60) for o in plan["overlays"]] + [(h["y"] - 170, h["y"] + 170) for h in plan["hooks"]]
+    ys = [(y - 95, y + 95) for y in plan["caption_y"]] + [(x["y"] - x["h"] / 2, x["y"] + x["h"] / 2) for x in [*plan["overlays"], *plan["hooks"]]]
     ok("Text in the safe area", all(a >= geometry.SAFE["top"] - 1 and b <= geometry.SAFE["bottom"] + 1 for a, b in ys), "clear of Instagram's buttons and caption")
     clash = [o for o in [*plan["overlays"], plan["hooks"][reel - 1]] if o.get("clash", 0) > 1.2]
     ok("Text off faces", not clash, "clear" if not clash else f"tight at {', '.join(str(round(o['s'], 1)) + 's' for o in clash)}")

@@ -446,11 +446,13 @@ def finish(job: Job, plan):
     for o in plan["overlays"]:
         h = {"badge": 300, "keyword": 260, "label": 130, "sticker": 380}[o["type"]]
         cap = [(65, y - 105, 950, 210, 5.0) for p, y in zip(v["phrases"], lines) if p["s"] < o["e"] and p["e"] > o["s"]]
+        o["h"] = h
         o["y"], o["clash"] = geometry.place(h, [450, 700, 900], blocks(o["s"], o["e"]) + cap)
     for h in plan["hooks"]:
         # Captions stay off while the hook line is up, so only the picture matters here.
         rows = int(np.clip(np.ceil(len(h["text"]) * 80 / 900), 1, 3))
-        h["y"], h["clash"] = geometry.place(rows * 168 + 20, [360 + rows * 84, 660, 860, 1000], blocks(0, e0, h["reel"]))
+        h["h"] = rows * 168 + 20
+        h["y"], h["clash"] = geometry.place(h["h"], [360 + rows * 84, 660, 860, 1000], blocks(0, e0, h["reel"]))
     return plan
 
 
