@@ -18,7 +18,7 @@ function room(tall: boolean): Room {
     seats.brain = { x: 320, y: 344 };
     ORDER.forEach((id, i) => { seats[id] = { x: 112 + (i % 3) * 208, y: 510 + Math.floor(i / 3) * 172 }; });
     seats.writer = { x: 320, y: 510 + 4 * 172 };
-    return { w: 640, h: 1610, seats, hall: { x: 320, y: 1450, rx: 270, ry: 104 }, wall: 190, tv: { x: 320, y: 22, w: 250, h: 142 } };
+    return { w: 640, h: 1730, seats, hall: { x: 320, y: 1574, rx: 270, ry: 104 }, wall: 190, tv: { x: 320, y: 22, w: 250, h: 142 } };
   }
   seats.brain = { x: 450, y: 338 };
   ORDER.forEach((id, i) => {
@@ -155,9 +155,9 @@ export function Office({ data, owner, speak, onPick, picked }: { data: OfficeDat
           {owner && job?.screen
             ? <video key={job.screen} src={`/api/files/${job.screen}/raw`} muted loop autoPlay playsInline />
             : null}
-          <div className="tv-info"><b>{job ? job.label : 'No job running'}</b>{job && <><span className="tv-bar"><i style={{ width: `${pct}%` }} /></span><span>{job.status === 'done' ? 'Finished' : `Step ${Math.max(1, job.step)} of ${job.steps}`}</span></>}</div>
+          <div className="tv-info"><b>{job ? job.label : 'No job running'}</b>{job && job.stage !== 'fix' && <><span className="tv-bar"><i style={{ width: `${pct}%` }} /></span><span>{job.status === 'done' ? 'Finished' : `Step ${Math.max(1, job.step)} of ${job.steps}`}</span></>}</div>
         </div>
-        <div className={`hall-board ${meet ? 'on' : ''}`} style={{ left: R.hall.x, top: R.hall.y - R.hall.ry - (tall ? 86 : 132) }}>
+        <div className={`hall-board ${meet ? 'on' : ''}`} style={{ left: R.hall.x, top: tall ? R.hall.y - R.hall.ry - 212 : R.wall + 34 }}>
           <small>Discussion hall</small><b>{meet ? meet.topic : 'Empty now'}</b>
         </div>
         {CAST.map((c) => {
