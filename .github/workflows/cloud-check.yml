@@ -3,7 +3,7 @@ name: Check the cloud machines
 on:
   workflow_dispatch:
   push:
-    paths: [engine/requirements*.txt, engine/tests/cloud_check.py, engine/overlay/**, .github/workflows/cloud-check.yml]
+    paths: [engine/sabha/heavy.py, engine/requirements*.txt, engine/tests/cloud_check.py, engine/overlay/**, .github/workflows/cloud-check.yml]
 permissions:
   contents: read
 jobs:
@@ -15,7 +15,7 @@ jobs:
       - run: >-
           apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg curl xz-utils ca-certificates fonts-noto-color-emoji libnss3 libdbus-1-3 libatk1.0-0
           libatk-bridge2.0-0 libgbm1 libasound2 libxrandr2 libxkbcommon0 libxfixes3 libxcomposite1 libxdamage1 libpango-1.0-0 libcairo2 libcups2
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: curl -fsSL https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz | tar -xJ -C /usr/local --strip-components=1
       - run: pip install -q -r engine/requirements.txt
       - run: npm ci --no-audit --no-fund && npm run bundle && npm run browser
@@ -29,6 +29,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - run: apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: pip install -q -r engine/requirements-gpu.txt
       - run: python engine/tests/cloud_check.py sound

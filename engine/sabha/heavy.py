@@ -50,10 +50,10 @@ def separate(path, outdir) -> tuple[Path, Path]:
     """Split a song into music and singing with Demucs."""
     import sys
     outdir = Path(outdir)
-    wav = outdir / "song.wav"
+    wav = outdir / "to_split.wav"
     ff("-i", path, "-t", "420", "-ac", 2, "-ar", 44100, wav)
     run([sys.executable, "-m", "demucs", "--two-stems", "vocals", "-n", "htdemucs", "-o", outdir / "demucs", wav])
-    d = outdir / "demucs" / "htdemucs" / "song"
+    d = outdir / "demucs" / "htdemucs" / "to_split"
     out = []
     for a, b in (("no_vocals", "inst"), ("vocals", "voc")):
         ff("-i", d / f"{a}.wav", "-c:a", "flac", outdir / f"{b}.flac")
