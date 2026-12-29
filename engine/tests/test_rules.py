@@ -66,3 +66,12 @@ def test_gemini_trouble_is_explained(monkeypatch):
     assert "free plan" in _answers(monkeypatch, 429, {"message": "Quota exceeded for metric: generate_content_free_tier_requests, limit: 0", "status": "RESOURCE_EXHAUSTED"})
     assert "refused the key" in _answers(monkeypatch, 400, {"message": "API key not valid.", "status": "INVALID_ARGUMENT"})
     assert "model name" in _answers(monkeypatch, 404, {"message": "not found", "status": "NOT_FOUND"})
+
+
+def test_a_refused_effect_does_not_come_back():
+    seg = {"id": "s_v2", "slot": "v2", "s": 4.0, "e": 6.0, "effect": "none", "reason": ""}
+    plan = {"segs": [seg], "hooks": [], "overlays": [{"id": "o1", "type": "badge", "text": "₹899"}], "refused": [["s_v2", "cutout_pop"], ["o", "badge::₹899"]]}
+    brain.enforce(plan, "At 0:05 cut him out, black and white\nsomething else")
+    assert seg["effect"] == "cutout_pop" and "something else" not in seg["reason"]
+    brain.keep_refusals(plan)
+    assert seg["effect"] == "slow_zoom_in" and not plan["overlays"] and "bw" not in seg

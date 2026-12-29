@@ -133,7 +133,7 @@ def timed(prompt):
     marks = list(re.finditer(r"(?:\bat\s+)?(\d{1,2}):([0-5]\d)(?:\.\d+)?|\bat\s+(\d{1,3}(?:\.\d+)?)\s*(?:s|sec|secs|seconds?|வினாடி)\b", prompt or "", re.I))
     for n, m in enumerate(marks):
         t = int(m[1]) * 60 + int(m[2]) if m[1] else float(m[3])
-        text = prompt[m.end() : marks[n + 1].start() if n + 1 < len(marks) else len(prompt)].strip(" ,.:;-\n")
+        text = prompt[m.end() : marks[n + 1].start() if n + 1 < len(marks) else len(prompt)].strip(" ,.:;-\n").split("\n")[0]
         fx = [e for e, r in WORDS if re.search(r, text, re.I)]
         if "slow_zoom_in" in fx and "punch_in" in fx:
             fx.remove("punch_in")
@@ -345,11 +345,26 @@ def merge(job, base, o):
 
 
 # ---------- Changes from ticks ----------
+_sign = lambda o: f"{o['type']}:{o.get('asset') or ''}:{str(o.get('text') or '').strip().lower()}"
+
+
+def keep_refusals(plan):
+    no = [tuple(x) for x in plan.get("refused", [])]
+    plan["overlays"] = [o for o in plan["overlays"] if ("o", _sign(o)) not in no]
+    for g in plan["segs"]:
+        if (g["id"], g["effect"]) in no:
+            g.update(effect="slow_zoom_in", reason="You turned the effect off here, so it is a plain slow zoom.")
+            for k in ("second", "mask", "bw", "user"):
+                g.pop(k, None)
+
+
 def apply_ticks(job, plan, ticks):
     """An unticked item is removed or swapped, and nothing else moves."""
     no = {k for k, v in ticks.items() if not v}
     if not no:
         return plan
+    # Remembered, so neither the model nor an old instruction can bring a refused thing back.
+    plan["refused"] = [*plan.get("refused", []), *([g["id"], g["effect"]] for g in plan["segs"] if "fx_" + g["id"] in no), *(["o", _sign(o)] for o in plan["overlays"] if o["id"] in no)]
     pick = Picker(job.doc("footage")["shots"])
     for g in plan["segs"]:
         pick.used[g["shot"]] = pick.used.get(g["shot"], 0) + 1
@@ -450,7 +465,7 @@ def make(job: Job, llm: LLM, answer=None):
     if answer and cur:
         labels = {i["id"]: i["title"] for i in (job.doc("plan_view") or {}).get("items", [])}
         fb = [answer.get("comment", "")] + [f"On “{labels.get(k, k)}”: {t}" for k, t in answer.get("comments", {}).items()]
-        fb = "; ".join(x for x in fb if x)
+        fb = "\n".join(x for x in fb if x)
         members = ["brain", "supervisor", "footage", "music", "style", "creative"]
         job.meeting("Changes from the boss", members)
         cur = apply_ticks(job, cur, answer.get("ticks", {}))
@@ -458,7 +473,7 @@ def make(job: Job, llm: LLM, answer=None):
         if fb:
             try:
                 plan = llm_plan(job, llm, cur, fb, cur)
-                plan["off"] = cur.get("off", [])
+                plan["off"], plan["refused"] = cur.get("off", []), cur.get("refused", [])
             except NoAI as e:
                 # Without AI only simple timed requests can be understood, so say so plainly.
                 if timed(fb):
@@ -473,7 +488,9 @@ def make(job: Job, llm: LLM, answer=None):
             job.say(x, "room", s)
         job.flush()
         job.end_meeting(members)
-        enforce(plan, (job.input.get("prompt") or "") + "\n" + fb)
+        enforce(plan, job.input.get("prompt"))
+        keep_refusals(plan)
+        enforce(plan, fb)  # today's words win over an earlier no
     else:
         try:
             plan = llm_plan(job, llm, base)
