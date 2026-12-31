@@ -5,6 +5,7 @@ import numpy as np
 
 from . import audio, geometry
 from .app_client import Job
+from .catalog import EFFECTS
 from .creative import context
 from .llm import LLM, NoAI
 from .media import ff, ff_text, probe
@@ -109,8 +110,14 @@ def tech(job: Job, plan, reel, path):
     freeze = [float(x) for x in re.findall(r"freeze_start: ([\d.]+)", t) if float(x) < plan["voice"] - 0.2]
     ok("No black frames", not black, "none" if not black else "at " + ", ".join(f"{x:.1f}s" for x in black))
     ok("No frozen picture", not freeze, "none" if not freeze else "at " + ", ".join(f"{x:.1f}s" for x in freeze))
-    ys = [(y - 95, y + 95) for y in plan["caption_y"]] + [(x["y"] - x["h"] / 2, x["y"] + x["h"] / 2) for x in [*plan["overlays"], *plan["hooks"]]]
+    cap = 200 if plan["captions"]["style"] == "stack" else 95
+    ys = [(y - cap, y + cap) for y in plan["caption_y"]] + [(x["y"] - x["h"] / 2, x["y"] + x["h"] / 2) for x in [*plan["overlays"], *plan["hooks"]]]
     ok("Text in the safe area", all(a >= geometry.SAFE["top"] - 1 and b <= geometry.SAFE["bottom"] + 1 for a, b in ys), "clear of Instagram's buttons and caption")
+    quick = [o for o in plan["overlays"] if o["type"] not in ("kinetic", "sticker") and o["e"] - o["s"] < 0.45 + len(f"{o.get('text') or ''} {o.get('sub') or ''}".split()) / 4.5]
+    ok("Text stays long enough to read", not quick, "yes" if not quick else "short at " + ", ".join(f"{o['s']:.1f}s" for o in quick))
+    looks = [plan["hooks"][reel - 1]["seg"]["effect"], *(g["effect"] for g in plan["segs"][1:])]
+    twice = [a for a, b in zip(looks, looks[1:]) if a == b and EFFECTS[a].get("big")]
+    ok("Looks vary", not twice, f"{len(set(looks))} different looks" if not twice else "the same showpiece plays twice in a row")
     clash = [o for o in [*plan["overlays"], plan["hooks"][reel - 1]] if o.get("clash", 0) > 1.2]
     ok("Text off faces", not clash, "clear" if not clash else f"tight at {', '.join(str(round(o['s'], 1)) + 's' for o in clash)}")
     return out

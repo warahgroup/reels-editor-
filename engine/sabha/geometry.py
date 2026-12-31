@@ -24,9 +24,9 @@ def focus_path(shot, t_in, dur):
     return lambda t: (float(np.polyval(px, np.clip(t, lo, hi))), float(np.polyval(py, np.clip(t, lo, hi))))
 
 
-def crop(shot_w, shot_h, cx, cy, zoom=1.0):
-    """9:16 window in source fractions: x, y, w, h."""
-    a, target = shot_w / shot_h, W / H
+def crop(shot_w, shot_h, cx, cy, zoom=1.0, target=W / H):
+    """A window of the wanted shape (9:16 unless told otherwise) in source fractions: x, y, w, h."""
+    a = shot_w / shot_h
     w, h = (target / a, 1.0) if a > target else (1.0, a / target)
     w, h = w / zoom, h / zoom
     return float(np.clip(cx - w / 2, 0, 1 - w)), float(np.clip(cy - h / 2, 0, 1 - h)), w, h

@@ -8,10 +8,13 @@
     "browser": "node -e \"import('@remotion/renderer').then(r=>r.ensureBrowser())\""
   },
   "dependencies": {
+    "@fontsource-variable/anek-devanagari": "^6.0.0",
+    "@fontsource-variable/anek-tamil": "^6.0.0",
     "@fontsource/anton": "^6.0.1",
     "@fontsource/baloo-2": "^6.0.1",
     "@fontsource/baloo-thambi-2": "^6.0.1",
     "@fontsource/caveat-brush": "^6.0.0",
+    "@fontsource/instrument-serif": "^6.0.1",
     "@fontsource/kalam": "^6.0.0",
     "@fontsource/kavivanar": "^6.0.0",
     "@fontsource/lora": "^6.0.1",

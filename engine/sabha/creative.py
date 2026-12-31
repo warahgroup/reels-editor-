@@ -1,15 +1,10 @@
 """The discussion room and the idea list: Karna pushes ideas, everyone answers honestly, Shakuni picks."""
 from . import cast
 from .app_client import Job
+from .catalog import help_text
 from .llm import LLM, NoAI
 
-EFFECTS_HELP = """What this app can really do:
-- cutout_pop: cut the main person or thing out and pop it forward over a colour, blurred or black and white background
-- bw, bw_to_colour, slow_zoom_in, slow_zoom_out, punch_in (quick zoom on a beat), beat_pulse, pan_left, pan_right, blur_bg (whole wide shot on a blurred background), before_after (wipe between two shots)
-- transitions: cut, whip, zoom, flash, slide, wipe, fade
-- animated text: word-by-word captions, big hook line, key word, price or offer badge, label, stickers from stock or made images, festival decorations, end card
-- sound: whoosh, riser, pop, click, hit, sparkle; music swells in gaps
-Not possible: new camera angles, changing what people do or say, lip sync, 3D."""
+EFFECTS_HELP = help_text()
 
 
 def context(job: Job, shots=True):
@@ -75,21 +70,29 @@ Return JSON: {{"talk":[8 to 11 items {{"who":"id","short":"max 8 words, general,
 def rule_ideas(job):
     f, v = job.doc("footage"), job.doc("voice")
     best = sorted(f["shots"], key=lambda s: -s["hook"])
+    people = any(s["faces"] or s.get("person") for s in f["shots"])
     out = [
-        {"title": "Open on the strongest shot", "detail": "The first picture is the best moment in the footage, with one big line of text.", "effect": "hook"},
-        {"title": "Punch in on the big beats", "detail": "A quick zoom lands only on the biggest music moments, not on every beat.", "effect": "punch_in"},
-        {"title": "Cut out and pop forward", "detail": "The main subject is cut out and pops forward over the brand colour once in the reel.", "effect": "cutout_pop"},
+        {"title": "Open on the strongest shot", "detail": "The first picture is the best moment in the footage, with one big line of text. Each reel gets its own text design.", "effect": "hook"},
+        {"title": "Speed ramp into the big beat", "detail": "The picture rushes, then falls into slow motion exactly when the music hits.", "effect": "speed_ramp"},
+        {"title": "Hits on the big beats", "detail": "Impact zooms, shakes and light pulses land only on the strong moments, not on every beat.", "effect": "punch_in", "also": ["shake", "beat_pulse", "glitch", "echo"]},
+        {"title": "Make the subject stand out", "detail": "The main subject is cut out for a pop, a freeze with a drawn line, a poster or neon look, or a lens-blur background.", "effect": "cutout_pop", "also": ["freeze", "poster", "neon", "focus", "splash"]},
+        {"title": "Camera moves with real depth", "detail": "Still-looking shots get depth, a floating card or a film look, so nothing feels flat.", "effect": "parallax", "also": ["dolly_zoom", "card_3d", "glow", "film", "loupe"]},
+        {"title": "Moving words across the screen", "detail": "Once in the reel the spoken words fill the screen in time with the voice.", "effect": "kinetic", "also": ["search"]},
         {"title": "Word-by-word captions", "detail": "Short captions follow the voice, with the key word highlighted.", "effect": "captions"},
-        {"title": "End card with contact", "detail": "Logo, phone, WhatsApp and place, with a clear call to action.", "effect": "end_card"},
+        {"title": "End card with contact", "detail": "Logo, phone, WhatsApp and place, with a clear call to action. Each reel gets its own card design.", "effect": "end_card"},
     ]
+    if people:
+        out.insert(3, {"title": "Big word behind the person", "detail": "The most important spoken word stands behind the person, as if it were in the room.", "effect": "text_behind"})
+    if len(f["shots"]) >= 4:
+        out.insert(3, {"title": "Several shots at once", "detail": "A split screen, a photo wall or a fast burst shows the range of the work in two seconds.", "effect": "burst", "also": ["split", "collage"]})
     if f["before_after"]:
-        out.insert(1, {"title": "Before and after reveal", "detail": "A wipe from the start of the work to the finished result.", "effect": "before_after"})
+        out.insert(1, {"title": "Before and after reveal", "detail": "A slider moves from the start of the work to the finished result.", "effect": "before_after"})
     if any(any(c.isdigit() for c in p["said"]) for p in v["phrases"]):
-        out.append({"title": "Badge on the number", "detail": "When a number or price is spoken, an animated badge shows it.", "effect": "badge"})
+        out.append({"title": "Badge on the number", "detail": "When a number or price is spoken, it counts up on a seal or as huge figures.", "effect": "badge", "also": ["counter"]})
     if (job.input.get("festival") or {}).get("on"):
         out.append({"title": f"{job.input['festival'].get('name') or 'Festival'} decorations", "detail": f"Drawn elements around the frame: {job.input['festival'].get('elements') or 'lamps and kolam'}.", "effect": "festival"})
     if len(best) > 3 and best[0]["file_dur"]:
-        out.append({"title": "Black and white to colour", "detail": "One shot starts in black and white and turns to colour as the result is named.", "effect": "bw_to_colour"})
+        out.append({"title": "Colour spreads from the subject", "detail": "One shot starts in black and white and colour spreads out as the result is named.", "effect": "bw_to_colour"})
     return [{**x, "ok": True, "why": "The footage and tools allow it.", "pick": True} for x in out]
 
 
@@ -102,7 +105,7 @@ def ideas(job: Job, llm: LLM, answer=None):
     job.meeting("Which ideas will work?", members)
     try:
         job.agent("creative", "working", "Pushing every idea")
-        first = llm.ask("text", f"""You are Karna, a fearless creative director for Instagram ads. Give 10 to 14 strong, specific ideas for this reel: hooks, effects on named shots, text moments, sound moments. Use the shot ids. Better than the sample reels, not a copy.
+        first = llm.ask("text", f"""You are Karna, a fearless creative director for Instagram ads. Give 10 to 14 strong, specific ideas for this reel: hooks, effects on named shots, text moments, transitions, sound moments. Name the effects from the list below, spread them (no effect twice) and match them to the brand's energy. Use the shot ids. Better than the sample reels, not a copy.
 {EFFECTS_HELP}
 {context(job)}
 BRIEF: {job.doc('brief')}{redo}

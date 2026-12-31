@@ -67,13 +67,38 @@ def _rembg(name):
     return new_session(name)
 
 
+def fill_holes(im, m):
+    """Close gaps inside the subject that show the same colour as what surrounds them. A real gap, such as between an arm
+    and the body, shows the background instead, so it stays open."""
+    import cv2
+    n, lab, st, _ = cv2.connectedComponentsWithStats((m < 128).astype(np.uint8))
+    h, w = m.shape
+    for i in range(1, n):
+        x, y, bw, bh, area = st[i]
+        if x == 0 or y == 0 or x + bw == w or y + bh == h or area < 12 or area > 0.06 * w * h:
+            continue
+        hole = lab == i
+        k = max(3, w // 60) | 1
+        ring = (cv2.dilate(hole.astype(np.uint8), np.ones((k, k), np.uint8)) > 0) & (m >= 200)
+        if ring.sum() > 8 and np.abs(np.median(im[hole], 0).astype(float) - np.median(im[ring], 0)).max() < 22:
+            m = np.where(cv2.dilate(hole.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, 255, m)
+    return m
+
+
 def cutout(path, start, dur, out, person=True) -> Path:
     """Mask video: white where the main subject is, same size and frame rate as the input clip."""
     import subprocess
+    import cv2
     from rembg import remove
     i = probe(path)
     w, h = i["w"] // 2 * 2, i["h"] // 2 * 2
-    ses = _rembg(os.environ.get("SABHA_CUTOUT") or ("u2net_human_seg" if person else "isnet-general-use"))
+    own = os.environ.get("SABHA_CUTOUT")
+    ses = _rembg(own or ("u2net_human_seg" if person else "isnet-general-use"))
+    # The person model sometimes misses clothes that match the wall, so a second model fills what it left out.
+    extra = _rembg("isnet-general-use") if person and not own else None
+    look = lambda im, s: np.asarray(remove(im, session=s, only_mask=True), np.float32)
+    near = np.ones((max(3, w // 14) | 1,) * 2, np.uint8)
+    k, second = 0, None
     rd = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-nostdin", "-ss", f"{start:.3f}", "-i", str(path), "-t", f"{dur:.3f}", "-vf", f"fps={FPS},scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
     wr = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-crf", "12", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(out)], stdin=subprocess.PIPE)
     prev = None
@@ -82,7 +107,14 @@ def cutout(path, start, dur, out, person=True) -> Path:
             b = rd.stdout.read(w * h * 3)
             if len(b) < w * h * 3:
                 break
-            m = np.asarray(remove(np.frombuffer(b, np.uint8).reshape(h, w, 3), session=ses, only_mask=True), np.float32)
+            im = np.frombuffer(b, np.uint8).reshape(h, w, 3)
+            m = look(im, ses)
+            if extra:
+                if k % 2 == 0:
+                    second = look(im, extra)
+                m = np.maximum(m, np.where(cv2.dilate((m > 128).astype(np.uint8), near) > 0, second, 0))
+            k += 1
+            m = fill_holes(im, m)
             # Blending with the last frame calms flickering edges.
             m = m if prev is None else 0.65 * m + 0.35 * prev
             prev = m

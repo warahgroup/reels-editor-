@@ -204,7 +204,7 @@ class Flow:
     def show_plan(self, plan):
         j = self.job
         self.work("fixer", "Cutting out the subject")
-        render.make_masks(j, self.compute, [h["seg"] for h in plan["hooks"]] + plan["segs"])
+        render.make_masks(j, self.compute, plan)
         self.rest("fixer")
         brain.finish(j, plan)
         view = brain.view(j, plan)
@@ -275,7 +275,7 @@ class Flow:
         self.work("brain", "Changing the teaser")
         plan = brain.make(j, self.llm, a)
         self.work("fixer", "Cutting out the subject")
-        render.make_masks(j, self.compute, [h["seg"] for h in plan["hooks"]] + plan["segs"])
+        render.make_masks(j, self.compute, plan)
         brain.finish(j, plan)
         j.save("plan", plan)
         self.stage_teaser()
@@ -338,7 +338,7 @@ class Flow:
             self.state["reworked"] = True
             j.save("state", self.state)
             new = brain.make(j, self.llm, {"comment": "The Ad Checker found these problems. Fix them and keep everything the user approved: " + fixes, "comments": {}, "ticks": {}})
-            render.make_masks(j, self.compute, [h["seg"] for h in new["hooks"]] + new["segs"])
+            render.make_masks(j, self.compute, new)
             brain.finish(j, new)
             self.build_reels(new, [1, 2, 3])
             self.judge(new, (1, 2, 3))
@@ -361,7 +361,7 @@ class Flow:
         import copy
         before = copy.deepcopy(before)
         plan = brain.make(j, self.llm, {"comment": f"For reel {r}: {q['text']}", "comments": {}, "ticks": {}})
-        render.make_masks(j, self.compute, [h["seg"] for h in plan["hooks"]] + plan["segs"])
+        render.make_masks(j, self.compute, plan)
         brain.finish(j, plan)
         note = plan.get("note", "")
         if any(before[k] != plan[k] for k in before) or not note:

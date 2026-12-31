@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from .app_client import Job
+from .catalog import CAPTIONS, EFFECTS, TRANSITIONS
 from .footage import make_proxy, scene_cuts
 from .llm import LLM, NoAI
 from .media import probe
@@ -13,8 +14,8 @@ FONTS = {  # must match overlay/src/fonts.ts
     "poster": "tall heavy condensed poster letters", "modern": "clean bold geometric", "elegant": "high-contrast serif, premium",
     "friendly": "round and warm", "classic": "traditional serif", "hand": "handwritten brush",
 }
-CAPTION = ("pop", "slide", "karaoke", "box", "clean")
-TRANS = ("whip", "zoom", "flash", "slide", "wipe", "fade")
+CAPTION = tuple(CAPTIONS)
+TRANS = tuple(k for k in TRANSITIONS if k != "cut")
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -22,7 +23,7 @@ def default_style(kit):
     c = [x for x in kit.get("colours", []) if HEX.match(str(x))]
     return {"palette": {"primary": c[0] if c else "#F2B632", "accent": c[1] if len(c) > 1 else "#E4572E", "text": "#FFFFFF", "dark": "#14110F"},
             "font": kit.get("font") if kit.get("font") in FONTS else "modern", "caption": "pop", "caps": False, "transitions": ["whip", "zoom", "flash"], "shot_seconds": 1.9,
-            "energy": "medium", "grade": {"warmth": 0.08, "contrast": 0.12, "saturation": 0.10, "lift": 0.02, "fade": 0.0}, "look": "Clean and warm with bold captions.", "music": "", "effects": [], "from": "built-in"}
+            "energy": "medium", "grade": {"warmth": 0.08, "contrast": 0.12, "saturation": 0.10, "lift": 0.02, "fade": 0.0}, "look": "Clean and warm with bold captions.", "music": "", "effects": [], "fx": [], "from": "built-in"}
 
 
 def clean_style(o, base):
@@ -44,6 +45,7 @@ def clean_style(o, base):
     for k in ("energy", "look", "music"):
         if o.get(k):
             s[k] = str(o[k])[:600]
+    s["fx"] = list(dict.fromkeys(x for x in o.get("fx") or s.get("fx") or [] if x in EFFECTS and x != "none"))[:10]
     s["effects"] = [str(x)[:120] for x in o.get("effects", [])][:12]
     return s
 
@@ -87,15 +89,16 @@ Measured median shot length: {st['shot_seconds']} s.
 Return JSON:
 {{"palette":{{"primary":"#hex main text/highlight colour","accent":"#hex second colour","text":"#hex","dark":"#hex"}},
 "font": one of {list(FONTS)} ({FONTS}),
-"caption": one of {list(CAPTION)} (pop: words pop in one by one; slide: lines slide up; karaoke: line shown, current word coloured; box: line on a solid box; clean: simple fade),
+"caption": one of {list(CAPTION)} ({'; '.join(f'{k}: {v}' for k, v in CAPTIONS.items())}),
 "caps": true if captions are all capitals,
-"transitions": most used first, from {list(TRANS)},
+"transitions": most used first, from {({k: v['help'] for k, v in TRANSITIONS.items() if k != 'cut'})},
 "shot_seconds": typical seconds per shot,
 "energy":"calm|medium|high",
 "grade":{{"warmth":-0.5..0.5,"contrast":-0.5..0.5,"saturation":-0.5..0.5,"lift":-0.5..0.5,"fade":0..0.5}},
 "look":"3 sentences: what makes these reels work and what to copy",
 "music":"how song and cuts relate, where the voice sits",
-"effects":["each effect seen, with when it is used"]}}
+"effects":["each effect seen, with when it is used"],
+"fx": the closest matches to those effects, most used first, ids from {({k: v['help'] for k, v in EFFECTS.items() if k != 'none'})}}}
 Brand colours to respect if the samples do not clash: {kit.get('colours', [])}""", clips, lambda o: clean_style(o, st))
             st = {**o, "from": "samples"}
         except NoAI as e:

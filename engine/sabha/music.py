@@ -164,7 +164,7 @@ def fit(job: Job, params):
         safe, _ = _cut(b, analyse(job.fetch(own)), 0, total)
         safe = np.pad(safe, ((0, max(0, n - len(safe))), (0, 0)))[:n]
     else:
-        safe = audio.stereo(audio.drum_loop(total, grid))[:n]
+        safe = audio.drum_loop(total, grid)[:n]
         safe = np.pad(safe, ((0, n - len(safe)), (0, 0)))
     safe = audio.level(safe, -14, job.dir / "tmp_level.wav", -1)
     lift = [(x["s"], x["e"], params["swell_db"]) for x in v["gaps"]] + [(v["duration"], total, params["swell_db"] + 2)]

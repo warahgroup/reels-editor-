@@ -35,6 +35,33 @@ def rule_cuts(words):
     return sorted(cuts, key=lambda c: c["from"])
 
 
+def studio(a):
+    """A voice chain set by the recording itself: how loud its background is, how boomy and how sharp the voice is."""
+    hop = SR // 50
+    n = len(a) // hop
+    fr = a[: n * hop].reshape(n, hop)
+    rms = np.sqrt((fr**2).mean(1)) + 1e-7
+    live = rms[rms > 1e-5]
+    floor = 20 * np.log10(np.quantile(live, 0.08)) if len(live) else -70
+    speech = 20 * np.log10(np.quantile(live, 0.85)) if len(live) else -20
+    loud = fr[rms > np.quantile(rms, 0.6)][:1500]
+    S = (np.abs(np.fft.rfft(loud * np.hanning(hop), axis=1)) ** 2).mean(0) if len(loud) else np.ones(hop // 2 + 1)
+    f = np.fft.rfftfreq(hop, 1 / SR)
+    band = lambda lo, hi: 10 * np.log10(S[(f >= lo) & (f < hi)].mean() + 1e-12)
+    body = band(300, 2000)
+    mud = float(np.clip((band(150, 350) - body - 6) * -0.35, -4, 0))
+    bright = float(np.clip((-14 - (band(3000, 5500) - body)) * 0.35, 0, 4))
+    air = float(np.clip((-26 - (band(8000, 13000) - body)) * 0.2, 0, 3))
+    # Never more than 18 dB of noise removal: beyond that a voice sounds under water.
+    nr = float(np.clip(24 - (speech - floor) * 0.35, 6, 18))
+    return ",".join([
+        "highpass=f=78", "adeclick=w=40:o=60:t=4", f"afftdn=nr={nr:.0f}:nf={np.clip(floor, -75, -25):.0f}:tn=1",
+        f"equalizer=f=240:t=q:w=1:g={mud:.1f}", f"equalizer=f=4000:t=q:w=0.9:g={bright + 0.8:.1f}", f"highshelf=f=9500:g={air:.1f}",
+        "deesser=i=0.35:m=0.5:f=0.5:s=o",
+        f"acompressor=threshold={np.clip(speech - 1, -34, -10):.0f}dB:ratio=2.2:attack=12:release=160:knee=5",
+        f"acompressor=threshold={np.clip(speech + 5, -26, -5):.0f}dB:ratio=4:attack=2:release=60:knee=3"])
+
+
 def transcribe(job: Job, llm: LLM, compute):
     """One-time work: join files, transcribe, find what to cut. Saved, so a redo is free."""
     parts = []
@@ -47,8 +74,7 @@ def transcribe(job: Job, llm: LLM, compute):
     raw = job.dir / "voice_raw.wav"
     audio.save(raw, np.concatenate(parts))
     clean = job.dir / "voice_denoised.wav"
-    # Gentle on purpose: heavy noise removal makes a voice sound under water.
-    ff("-i", raw, "-af", "highpass=f=75,afftdn=nr=12:nf=-38:tn=1,equalizer=f=3200:t=q:w=1.2:g=1.5,acompressor=threshold=-21dB:ratio=2.5:attack=8:release=140", "-ar", SR, clean)
+    ff("-i", raw, "-af", studio(audio.load(raw)), "-ar", SR, clean)
     job.say("voice", "music", "Got the voiceover. Listening now.")
     r = compute.transcribe(clean, ", ".join(x for x in (job.brand["name"], job.brand["kit"].get("must_words"), job.brand["kit"].get("location")) if x))
     words = [w for w in r["words"] if w["w"].strip()]

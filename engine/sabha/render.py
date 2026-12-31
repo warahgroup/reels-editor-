@@ -9,30 +9,23 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import audio, geometry
+from . import audio, fx
 from .app_client import Job
-from .media import CPUS, FPS, H, SR, W, ff, ff_text, probe, run, sdr
+from .catalog import EFFECTS, ENDS, HOOKS, TRANSITIONS, needs_mask
+from .media import CPUS, FPS, H, SR, W, ff, ff_text, probe, sdr
+from .scene import Seg, extras, fix_key
 
 HERE = Path(__file__).resolve().parent.parent
-PRE, POST = 0.12, 0.20  # a transition starts a little before the cut and ends a little after
 cv2.setNumThreads(max(1, min(4, CPUS)))
 fr = lambda t: int(round(t * FPS))
-ease = lambda x: x * x * (3 - 2 * x)
-out_back = lambda x: 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2
 
 
 # ---------- Footage Fixer ----------
-def fix_key(g, k="in"):
-    dur = (g["e"] - g["s"]) * g["speed"]
-    return f"{g['shot']}@{g[k]:.2f}+{dur:.2f}"
-
-
 def needs(plan, segs):
     out = {}
     for g in segs:
-        out[fix_key(g)] = (g["shot"], g["in"], (g["e"] - g["s"]) * g["speed"], g["effect"] == "cutout_pop")
-        if g.get("second"):
-            x = {**g, "in": g["second"]["in"], "speed": g["second"]["speed"], "shot": g["second"]["shot"]}
+        out[fix_key(g)] = (g["shot"], g["in"], (g["e"] - g["s"]) * g["speed"], g.get("cut", False))
+        for x in extras(g):
             out[fix_key(x)] = (x["shot"], x["in"], (g["e"] - g["s"]) * x["speed"], False)
     return out
 
@@ -52,28 +45,26 @@ def fix_shots(job: Job, plan, segs):
         a = max(0.0, t_in - 0.5)
         L = min(info["duration"] - a, dur + (t_in - a) + 0.5)
         vf = [sdr(info).rstrip(",")] if sdr(info) else []
-        vf.append(f"fps={FPS}")
+        vf.append(f"fps={60 if info['fps'] > 45 else FPS}")  # extra frames make slow motion truly smooth
         vf.append("scale='if(gt(iw,ih),-2,min(iw,1440))':'if(gt(iw,ih),min(ih,2160),-2)':flags=lanczos")
         tmp = job.dir / f"fix{n}.mp4"
         steady = not s["image"] and not cut and s["shake"] > 0.55
         if s["luma"] < 60:
-            vf.append("hqdn3d=3:2:5:4")
+            # Looks at the frames before and after, so grain goes and detail stays.
+            vf.append("fftdnoiz=sigma=5:amount=0.9:block=32:overlap=0.5:prev=1:next=1")
             notes["cleaned"] += 1
-        if s["luma"] < 82 or s["luma"] > 200:
-            goal = 98 if s["luma"] < 82 else 178
-            g = float(np.clip(np.log(s["luma"] / 255) / np.log(goal / 255), 0.7, 1.7))
-            vf.append(f"eq=gamma={g:.3f}:saturation=1.04")
-            notes["brightened"] += 1
+        if s["luma"] < 92 or s["luma"] > 190:
+            notes["brightened"] += 1  # done area by area while drawing, see fx.relight
         if steady:
             trf = job.dir / f"fix{n}.trf"
             try:
-                ff_text("-ss", f"{a:.3f}", "-t", f"{L:.3f}", "-i", src, "-an", "-vf", ",".join([*vf, f"vidstabdetect=shakiness=6:accuracy=12:result={trf}"]), "-f", "null", "-")
-                vf += [f"vidstabtransform=input={trf}:smoothing=14:zoom=3:interpol=bicubic"]
+                ff_text("-ss", f"{a:.3f}", "-t", f"{L:.3f}", "-i", src, "-an", "-vf", ",".join([*vf, f"vidstabdetect=shakiness=8:accuracy=15:result={trf}"]), "-f", "null", "-")
+                vf += [f"vidstabtransform=input={trf}:smoothing=24:optzoom=1:zoom=1:interpol=bicubic"]
                 notes["steadied"] += 1
             except Exception:
                 job.log("fixer", f"Could not steady one shot ({sid}), so it stays as filmed.")
         if s["sharp"] < 900:
-            vf.append("unsharp=5:5:0.45:5:5:0")
+            vf.append("cas=0.5")  # sharpens soft areas, leaves edges alone, so no halos
         ff("-ss", f"{a:.3f}", "-t", f"{L:.3f}", "-i", src, "-an", "-vf", ",".join([*vf, "format=yuv420p"]), "-c:v", "libx264", "-crf", 15, "-preset", "veryfast", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", tmp)
         done[k] = {"file": job.upload(tmp, "work"), "in": round(t_in - a, 3)}
         tmp.unlink()
@@ -83,12 +74,17 @@ def fix_shots(job: Job, plan, segs):
     return done
 
 
-def make_masks(job: Job, compute, segs):
-    """Cut-out masks, made on the small copy and used for both preview and final."""
+def make_masks(job: Job, compute, plan):
+    """Cut-out masks for every shot that needs one, made on the small copy and used for both preview and final."""
     shots = {s["id"]: s for s in job.doc("footage")["shots"]}
     done = dict(job.doc("masks") or {})
-    for g in segs:
-        if g["effect"] != "cutout_pop" or fix_key(g) in done:
+    segs = plan["segs"]
+    pairs = [(h["seg"], segs[1] if len(segs) > 1 else None) for h in plan["hooks"]] + list(zip(segs[1:], [*segs[2:], None]))
+    for g, nxt in pairs:
+        if not needs_mask(g, nxt):
+            continue
+        g["cut"] = True  # a steadied copy would no longer line up with the mask
+        if fix_key(g) in done:
             continue
         s = shots[g["shot"]]
         a = max(0.0, g["in"] - 0.5)
@@ -97,212 +93,25 @@ def make_masks(job: Job, compute, segs):
         try:
             compute.cutout(job.fetch(s["proxy"]), a, dur, out, bool(s.get("person") or s["faces"]))
             cap = cv2.VideoCapture(str(out))
-            cap.set(cv2.CAP_PROP_POS_FRAMES, 10)
-            ok, im = cap.read()
-            cover = float((im[:, :, 0] > 128).mean()) if ok else 0
+            covers = []
+            for n in (4, 14, 28):
+                cap.set(cv2.CAP_PROP_POS_FRAMES, n)
+                ok, im = cap.read()
+                if ok:
+                    covers.append(float((im[:, :, 0] > 128).mean()))
             cap.release()
-            if not 0.03 < cover < 0.85:  # nothing clear to cut out
+            if not covers or not 0.03 < min(covers) or max(covers) > 0.85:  # nothing clear to cut out
                 raise ValueError("no clear subject")
             done[fix_key(g)] = {"file": job.upload(out, "work"), "in": round(g["in"] - a, 3)}
         except Exception as e:
-            job.log("fixer", f"The cut-out at {g['s']:.1f}s was not clean ({type(e).__name__}), so that shot gets a punch-in instead.")
-            g["effect"] = "punch_in"
-            g["reason"] = "The cut-out edges were not clean enough on this shot, so it gets a quick zoom instead."
+            job.log("fixer", f"The cut-out at {g['s']:.1f}s was not clean ({type(e).__name__}), so that shot gets something simpler.")
+            g.pop("cut", None)
+            if EFFECTS[g["effect"]].get("mask"):
+                g["effect"] = EFFECTS[g["effect"]].get("fallback", "punch_in")
+                g["reason"] = "The cut-out edges were not clean enough on this shot, so it gets a simpler effect instead."
+            if nxt and TRANSITIONS[nxt["transition"]].get("mask"):
+                nxt["transition"] = TRANSITIONS[nxt["transition"]].get("fallback", "zoom")
     job.save("masks", done)
-
-
-# ---------- Reading frames ----------
-class Clip:
-    """Frames of a file at a given speed, in order. Holds the last frame if the file runs out."""
-    def __init__(self, path, t_in, speed, height=None, gray=False):
-        i = probe(path)
-        w, h = i["w"], i["h"]
-        if height and h > height:
-            w, h = int(w * height / h), height
-        self.w, self.h, self.gray = w // 2 * 2, h // 2 * 2, gray
-        self.n = self.w * self.h * (1 if gray else 3)
-        # Frames before the clip starts simply repeat the first one.
-        self.skip = fr(max(0.0, -t_in) / speed)
-        vf = f"setpts=(PTS-STARTPTS)/{speed},fps={FPS},scale={self.w}:{self.h}:flags=bicubic"
-        self.p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-nostdin", "-ss", f"{max(0, t_in):.3f}", "-i", str(path), "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "gray" if gray else "bgr24", "-"], stdout=subprocess.PIPE)
-        self.last, self.k = None, -1
-
-    def get(self, k):
-        while self.k < k:
-            self.k += 1
-            if self.k <= self.skip and self.last is not None:
-                continue
-            b = self.p.stdout.read(self.n)
-            if len(b) == self.n:
-                self.last = np.frombuffer(b, np.uint8).reshape((self.h, self.w) if self.gray else (self.h, self.w, 3))
-        if self.last is None:
-            raise RuntimeError("a clip has no frames")
-        return self.last
-
-    def close(self):
-        self.p.kill()
-        self.p.stdout.close()
-        self.p.wait()
-
-
-class Seg:
-    """One segment of the timeline: camera move, effect and cut-out."""
-    def __init__(self, r, g, start):
-        self.r, self.g = r, g
-        self.start = start  # timeline second of this reader's first frame
-        s = self.shot = r.shots[g["shot"]]
-        lead = (g["s"] - start) * g["speed"]
-        path, t_in = r.source(g)
-        self.clip = Clip(path, t_in - lead, g["speed"], r.src_h)
-        self.focus = geometry.focus_path(s, g["in"], (g["e"] - g["s"]) * g["speed"])
-        self.second = self.mask = None
-        if g.get("second"):
-            x = {**g, **{k: g["second"][k] for k in ("shot", "in", "speed")}}
-            p2, i2 = r.source(x)
-            self.shot2 = r.shots[x["shot"]]
-            self.second = Clip(p2, i2 - (g["s"] - start) * x["speed"], x["speed"], r.src_h)
-            self.focus2 = geometry.focus_path(self.shot2, x["in"], (g["e"] - g["s"]) * x["speed"])
-        if g["effect"] == "cutout_pop":
-            m = r.masks.get(fix_key(g))
-            if m:
-                self.mask = Clip(r.job.fetch(m["file"]), m["in"] - lead, g["speed"], None, True)
-
-    def close(self):
-        for c in (self.clip, self.second, self.mask):
-            if c:
-                c.close()
-
-    def warp(self, img, shot, focus, t, zoom, border=cv2.BORDER_REPLICATE, dx=0.0, scale_about=None):
-        x, y, w, h = geometry.crop(img.shape[1], img.shape[0], *focus(max(0, t) * self.g["speed"]), max(1.0, zoom))
-        k = self.r.w / (w * img.shape[1])
-        M = np.float32([[k, 0, -x * img.shape[1] * k + dx], [0, k, -y * img.shape[0] * k]])
-        return cv2.warpAffine(img, M, (self.r.w, self.r.h), flags=cv2.INTER_AREA if k < 0.6 else cv2.INTER_LINEAR if k < 1.02 else cv2.INTER_CUBIC, borderMode=border)
-
-    def frame(self, now):
-        g, r = self.g, self.r
-        k = fr(now) - fr(self.start)
-        img = self.clip.get(k)
-        t = now - g["s"]
-        d = g["e"] - g["s"]
-        p = float(np.clip(t / d, 0, 1))
-        fx, z, dx = g["effect"], 1.03, 0.0
-        if fx == "slow_zoom_in":
-            z = 1.02 + 0.10 * p
-        elif fx == "slow_zoom_out":
-            z = 1.12 - 0.10 * p
-        elif fx == "punch_in":
-            z = 1.02 + 0.17 * out_back(min(1, max(0, t) / 0.26)) + 0.03 * p
-        elif fx == "beat_pulse":
-            b = [x for x in r.beats if x <= now + 0.01]
-            z = 1.03 + 0.06 * float(np.exp(-(now - b[-1]) * 7)) if b else 1.04
-        elif fx in ("pan_left", "pan_right"):
-            z, dx = 1.16, (0.5 - p) * (1 if fx == "pan_left" else -1) * 0.13 * r.w
-        elif fx in ("bw", "bw_to_colour"):
-            z = 1.02 + 0.08 * p
-        if fx == "blur_bg":
-            bg = cv2.resize(cv2.GaussianBlur(cv2.resize(self.warp(img, self.shot, self.focus, t, 1.15), (r.w // 8, r.h // 8)), (0, 0), 6), (r.w, r.h)) * 0.55
-            hh = int(r.w * img.shape[0] / img.shape[1])
-            zz = 1 + 0.05 * p
-            top = cv2.warpAffine(img, np.float32([[r.w / img.shape[1] * zz, 0, r.w * (1 - zz) / 2], [0, r.w / img.shape[1] * zz, hh * (1 - zz) / 2]]), (r.w, hh), flags=cv2.INTER_AREA)
-            o = bg.astype(np.uint8)
-            y = int((r.h - hh) * 0.42)
-            o[y : y + hh] = top
-            return o
-        if fx == "pan_left" or fx == "pan_right":
-            lim = 0.065 * r.w
-            dx = float(np.clip(dx, -lim, lim))
-            o = self.warp(img, self.shot, lambda _: (self.focus(0)[0] - dx / r.w * 0.5, self.focus(0)[1]), t, z)
-        else:
-            o = self.warp(img, self.shot, self.focus, t, z)
-        if self.second is not None:  # the wipe goes from the older picture to the newer one
-            old = self.warp(self.second.get(k), self.shot2, self.focus2, t, z)
-            x = int(r.w * ease(float(np.clip((p - 0.25) / 0.5, 0, 1))))
-            o = o.copy()
-            o[:, x:] = old[:, x:]
-            if 0 < x < r.w:
-                b = max(2, r.w // 135)
-                o[:, max(0, x - b) : x + b] = 255
-        if self.mask is not None:
-            o = self.pop(img, o, t, d, k)
-        if fx == "bw" or (g.get("bw") and self.mask is None):
-            o = _bw(o, 1)
-        elif fx == "bw_to_colour":
-            o = _bw(o, 1 - ease(float(np.clip((p - 0.35) / 0.35, 0, 1))))
-        return o
-
-    def pop(self, img, plain, t, d, k):
-        r = self.r
-        m = cv2.resize(self.mask.get(k), (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR)
-        a = float(np.clip((t - 0.12) / 0.18, 0, 1)) * float(np.clip((d - t) / 0.12, 0, 1))
-        if a <= 0:
-            return plain
-        z = 1.04 + 0.13 * out_back(min(1.0, max(0.0, t - 0.12) / 0.3))
-        fg = self.warp(img, self.shot, self.focus, t, z)
-        mk = self.warp(m, self.shot, self.focus, t, z, cv2.BORDER_CONSTANT)
-        mk = cv2.GaussianBlur(cv2.erode(mk, np.ones((3, 3), np.uint8)), (0, 0), 1.6 * r.w / 1080)
-        ring = max(3, int(9 * r.w / 1080)) | 1
-        line = cv2.GaussianBlur(cv2.dilate(mk, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * ring + 1,) * 2)), (0, 0), 1.0)
-        sh = cv2.GaussianBlur(np.roll(cv2.resize(line, (r.w // 4, r.h // 4)), (int(r.h / 4 * 0.012), int(r.w / 4 * 0.012)), (0, 1)), (0, 0), 7 * r.w / 1080)
-        sh = cv2.resize(sh, (r.w, r.h)).astype(np.float32)[..., None] / 255
-        if self.g.get("bw"):
-            fg = _bw(fg, 1)
-        bg = r.panel.astype(np.float32) * (1 - 0.45 * sh)
-        L = line.astype(np.float32)[..., None] / 255
-        M = mk.astype(np.float32)[..., None] / 255
-        o = bg * (1 - L) + 255 * L
-        o = o * (1 - M) + fg * M
-        if a < 1:
-            o = o * a + plain * (1 - a)
-        return o.clip(0, 255).astype(np.uint8)
-
-
-def _bw(o, amount):
-    if amount <= 0:
-        return o
-    g = cv2.convertScaleAbs(cv2.cvtColor(o, cv2.COLOR_BGR2GRAY), alpha=1.12, beta=-10)
-    g = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
-    return g if amount >= 1 else cv2.addWeighted(g, amount, o, 1 - amount, 0)
-
-
-def _shift(o, dx=0.0, dy=0.0, z=1.0):
-    h, w = o.shape[:2]
-    return cv2.warpAffine(o, np.float32([[z, 0, dx + w * (1 - z) / 2], [0, z, dy + h * (1 - z) / 2]]), (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
-
-
-def transition(kind, a, b, p, accent):
-    """Blend outgoing frame a and incoming frame b at progress p (0 to 1)."""
-    h, w = a.shape[:2]
-    e = ease(p)
-    if kind == "whip":
-        k = int(w * 0.16 * np.sin(np.pi * p)) | 1
-        o = np.where((np.arange(w) < w * (1 - e))[None, :, None], _shift(a, -w * e), _shift(b, w * (1 - e)))
-        return cv2.blur(o, (max(1, k), 1))
-    if kind == "slide":
-        y = int(h * (1 - e))
-        o = _shift(a, 0, -h * 0.25 * e)
-        o[y:] = b[: h - y]
-        return o
-    if kind == "zoom":
-        if p < 0.5:
-            q = p * 2
-            o = _shift(a, z=1 + 0.9 * q * q)
-        else:
-            q = (1 - p) * 2
-            o = _shift(b, z=1 + 0.45 * q * q)
-        s = 5 * np.sin(np.pi * p) * w / 1080
-        return cv2.GaussianBlur(o, (0, 0), s) if s > 0.4 else o
-    if kind == "flash":
-        o = a if p < 0.35 else b
-        g = max(0.0, 1 - abs(p - 0.38) / 0.42) ** 1.4
-        return cv2.addWeighted(o, 1 - 0.85 * g, np.full_like(o, 255), 0.85 * g, 0)
-    if kind == "wipe":
-        o = a.copy()
-        lead, tail = int(w * 1.35 * e), int(w * 1.35 * e - w * 0.35)
-        if tail > 0:
-            o[:, :tail] = b[:, :tail]
-        o[:, max(0, tail) : min(w, lead)] = accent
-        return o
-    return cv2.addWeighted(a, 1 - e, b, e, 0)
 
 
 # ---------- One reel ----------
@@ -351,20 +160,16 @@ class Reel:
         self.src_h = None if final else 960
         self.shots = {s["id"]: s for s in job.doc("footage")["shots"]}
         self.fixed, self.masks = job.doc("fixed") or {}, job.doc("masks") or {}
-        self.beats = job.doc("music")["beats"]
+        self.beats, self.downs = job.doc("music")["beats"], job.doc("music").get("down") or []
         self.style = job.doc("style")
         self.off = set(plan.get("off", []))
         hook = plan["hooks"][reel - 1]
         self.segs = [{**hook["seg"], "s": 0.0, "e": plan["segs"][0]["e"], "transition": "cut"}, *plan["segs"][1:]]
         # The end card sits on the best finished-looking shot, blurred.
         last = max(self.shots.values(), key=lambda s: (s["ba"] == "after", s["quality"]))
-        self.end = {"id": "end", "s": plan["voice"], "e": plan["total"], "shot": last["id"], "in": last["start"], "speed": 0.6, "effect": "slow_zoom_in", "transition": "cut"}
-        r, g, b = _rgb(self.style["palette"]["primary"])
-        yy, xx = np.mgrid[0 : self.h, 0 : self.w].astype(np.float32)
-        f = 1.12 - 0.5 * np.hypot((xx / self.w - 0.5) * 0.8, yy / self.h - 0.42)
-        self.panel = (np.array([b, g, r], np.float32) * f[..., None]).clip(0, 255).astype(np.uint8)
-        a = _rgb(self.style["palette"]["accent"])
-        self.accent = (a[2], a[1], a[0])
+        self.end = {"id": "end", "s": plan["voice"], "e": plan["total"], "shot": last["id"], "in": last["start"], "speed": 0.6, "effect": "slow_zoom_in", "transition": "cut", "reason": ""}
+        self.primary, self.accent, self.dark = (tuple(reversed(_rgb(self.style["palette"][k]))) for k in ("primary", "accent", "dark"))
+        self.titles, self.looks = {}, {}
         self.cube = job.dir / f"grade_{reel}_{self.w}.cube"
         write_cube(self.style["grade"], self.cube)
 
@@ -374,17 +179,130 @@ class Reel:
             return self.job.fetch(fx["file"]), fx["in"]
         return self.job.fetch(self.shots[g["shot"]]["proxy"]), g["in"]
 
+    # Shot matching
+    def dim(self, sid):
+        """Too dark or too bright as filmed, so it is relit area by area."""
+        return "grade" not in self.off and not 92 <= self.shots[sid].get("luma", 120) <= 190
+
+    def cast(self, sid):
+        """How far this shot's greys lean to blue or red."""
+        if sid not in self.looks:
+            s = self.shots[sid]
+            cap = cv2.VideoCapture(str(self.job.fetch(s["proxy"])))
+            v = []
+            for q in (0.2, 0.5, 0.8):
+                cap.set(cv2.CAP_PROP_POS_MSEC, (s["start"] + (s["end"] - s["start"]) * q) * 1000)
+                ok, im = cap.read()
+                if ok:
+                    x = cv2.resize(im, (48, 48), interpolation=cv2.INTER_AREA).reshape(-1, 3).astype(np.float32) + 1
+                    lum, sat = x.mean(1), x.max(1) - x.min(1)
+                    grey = x[(lum > 40) & (lum < 235) & (sat < np.quantile(sat, 0.4) + 6)]
+                    if len(grey) > 60:
+                        v.append(np.log(grey / grey[:, 1:2]).mean(0))
+            cap.release()
+            self.looks[sid] = np.median(v, 0) if v else np.zeros(3)
+        return self.looks[sid]
+
+    def match(self, sid):
+        """A gentle colour correction that brings every shot to the same white, so cuts do not change colour."""
+        if "grade" in self.off or self.shots[sid].get("image"):
+            return None
+        base = np.median([self.cast(g["shot"]) for g in self.segs], 0) * 0.55  # keep some of the place's own light
+        gain = np.exp(np.clip((base - self.cast(sid)) * 0.6, -0.11, 0.11))
+        gain = gain / gain.mean()
+        if np.abs(gain - 1).max() < 0.012:
+            return None
+        return (np.arange(256)[:, None] * gain).clip(0, 255).astype(np.uint8)[:, None, :]
+
+    # Words that stand behind people are drawn once as pictures, with the same fonts as the text layer
+    def title_jobs(self, workdir):
+        out = []
+        for g in self.segs:
+            t = g.get("text")
+            if g["effect"] == "text_behind" and t and t not in self.titles:
+                self.titles[t] = workdir / f"title_{self.reel}_{self.w}_{len(self.titles)}.png"
+                out.append({"still": True, "props": {"text": t, "font": self.style["font"]}, "scale": self.scale, "out": str(self.titles[t])})
+        return out
+
+    def title(self, g):
+        p = self.titles.get(g.get("text"))
+        if isinstance(p, Path):
+            im = cv2.imread(str(p), cv2.IMREAD_UNCHANGED) if p.exists() else None
+            if im is not None:
+                a = im[..., 3]
+                ys = np.where(a.max(1) > 10)[0]
+                im = a[max(0, ys[0] - 4) : ys[-1] + 5] if len(ys) else None
+            p = self.titles[g["text"]] = im
+        return p
+
     # Text layer
+    def follow(self, o):
+        """Track the subject under a pointer, frame by frame, in finished-picture pixels."""
+        g = next((g for g in self.segs if g["s"] <= o["s"] + 0.05 < g["e"]), None)
+        if g is None or g["effect"] in ("burst", "split", "collage", "card_3d", "blur_bg", "cutout_pop"):
+            return None
+        end = min(o["e"], g["e"])
+        seg = Seg(self, g, o["s"])
+        try:
+            pts = prev = None
+            out = []
+            for n in range(fr(end - o["s"]) + 1):
+                t = o["s"] + n / FPS - g["s"]
+                im = seg.main.clip.get(seg.main.source(t)[0])
+                k = 540 / max(im.shape[:2])
+                small = cv2.cvtColor(cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+                sh, sw = small.shape
+                if pts is None:
+                    sub = seg.main.shot.get("subject")
+                    cx, cy = (sub[0] + sub[2] / 2, sub[1] + sub[3] * 0.4) if sub else seg.main.focus(max(0, t) * g["speed"])
+                    at = np.array([cx * sw, cy * sh])
+                    box = np.zeros_like(small)
+                    cv2.circle(box, (int(at[0]), int(at[1])), int(0.16 * min(sw, sh)), 255, -1)
+                    pts = cv2.goodFeaturesToTrack(small, 40, 0.01, 5, mask=box)
+                elif pts is not None and len(pts) >= 4:
+                    q, ok, _ = cv2.calcOpticalFlowPyrLK(prev, small, pts, None, winSize=(21, 21), maxLevel=3)
+                    ok = ok.ravel() == 1
+                    if ok.sum() >= 4:
+                        at = at + np.median((q - pts)[ok].reshape(-1, 2), 0)
+                        pts = q[ok]
+                prev = small
+                if pts is None:
+                    pts = np.zeros((0, 1, 2), np.float32)
+                M = seg.main.matrix(im.shape[1], im.shape[0], t, *seg.camera(t))
+                x, y = M[:2] @ np.array([at[0] / k, at[1] / k, 1])
+                out.append([float(np.clip(x / self.w * W, 90, W - 90)), float(np.clip(y / self.h * H, 300, 1500))])
+        finally:
+            seg.close()
+        a = np.array(out)
+        ker = np.ones(5) / 5
+        if len(a) > 6:
+            a = np.stack([np.convolve(np.pad(a[:, i], 2, "edge"), ker, "valid") for i in (0, 1)], 1)
+        return [[round(float(x)), round(float(y))] for x, y in a]
+
     def props(self):
         p, v, k = self.plan, self.job.doc("voice"), self.job.brand["kit"]
         hook = p["hooks"][self.reel - 1]
         assets = {a["id"]: a for a in self.job.doc("assets") or []}
+        lines = caption_lines(v, p, hook["e"])
+        lang = str(k.get("text_lang", "english")).lower()
         over = []
         for o in p["overlays"]:
             x = {q: o.get(q) or "" for q in ("type", "text", "sub")} | {"s": o["s"], "e": o["e"], "y": o["y"]}
             if o.get("asset") in assets:
                 x["img"] = _data_url(self.job.fetch(assets[o["asset"]]["file"]), 700)
+            if o["type"] == "kinetic":
+                x["words"] = [w for l in caption_lines(v, p, 0) for w in l["words"] if w["s"] > o["s"] - 0.12 and w["s"] < o["e"] - 0.1]
+                if not x["words"]:
+                    continue
+                lines = [l for l in lines if l["e"] <= o["s"] + 0.05 or l["s"] >= o["e"] - 0.25]
+            if o["type"] == "callout":
+                x["path"] = self.follow(o)
+                if not x["path"]:
+                    x["type"] = "label"
             over.append(x)
+        for g in self.segs:
+            if g["effect"] == "before_after" and g.get("second"):
+                over.append({"type": "compare", "text": {"tamil": "முன்", "hindi": "पहले"}.get(lang, "Before"), "sub": {"tamil": "பின்", "hindi": "बाद में"}.get(lang, "After"), "s": g["s"], "e": g["e"], "y": 330})
         logo = None
         if k.get("logo"):
             try:
@@ -395,9 +313,9 @@ class Reel:
         st = self.style
         return {"total": p["total"], "voice": p["voice"], "style": {"palette": st["palette"], "font": st["font"], "caps": st["caps"]},
                 "brand": {"name": self.job.brand["name"], "logo": logo or "", "phone": k.get("phone", ""), "whatsapp": k.get("whatsapp", ""), "location": k.get("location", ""), "cta": k.get("cta", "")},
-                "hook": {"text": hook["text"], "y": hook["y"], "e": hook["e"]},
-                "captions": {"style": p["captions"]["style"], "lines": caption_lines(v, p, hook["e"])} if p["captions"]["on"] and "captions" not in self.off else None,
-                "overlays": over, "bug": "brand" not in self.off, "end": "end" not in self.off,
+                "hook": {"text": hook["text"], "y": hook["y"], "e": hook["e"], "design": hook.get("design") if hook.get("design") in HOOKS else "plate"},
+                "captions": {"style": p["captions"]["style"], "lines": lines} if p["captions"]["on"] and "captions" not in self.off else None,
+                "overlays": over, "bug": "brand" not in self.off, "end": "end" not in self.off, "endDesign": hook.get("end_design") if hook.get("end_design") in ENDS else "classic",
                 "festival": {"name": fest.get("name", ""), "elements": fest.get("elements", "")} if fest.get("on") and "festival" not in self.off else None}
 
     def frames(self, n0, n1):
@@ -407,9 +325,9 @@ class Reel:
 
         def seg(i, now):
             if i not in live:
-                g = items[i]
-                live[i] = Seg(self, g, max(now, 0) if now > g["s"] - PRE - 0.01 else g["s"])
+                live[i] = Seg(self, items[i], max(now, 0), i)
             return live[i]
+        edge = lambda i: (TRANSITIONS[items[i]["transition"]]["pre"], TRANSITIONS[items[i]["transition"]]["post"])
         i = 0
         for n in range(n0, n1):
             t = n / FPS
@@ -417,19 +335,29 @@ class Reel:
                 i += 1
             tr = None
             nx = i + 1 if i + 1 < len(items) else None
-            if nx is not None and items[nx]["transition"] != "cut" and t >= items[nx]["s"] - PRE:
+            if nx is not None and items[nx]["transition"] != "cut" and t >= items[nx]["s"] - edge(nx)[0]:
                 tr = (i, nx)
-            elif i and items[i]["transition"] != "cut" and t < items[i]["s"] + POST:
+            elif i and items[i]["transition"] != "cut" and t < items[i]["s"] + edge(i)[1]:
                 tr = (i - 1, i)
             if tr:
                 a, b = tr
-                o = transition(items[b]["transition"], seg(a, t).frame(t), seg(b, t).frame(t), (t - items[b]["s"] + PRE) / (PRE + POST), self.accent)
+                kind, (pre, post) = items[b]["transition"], edge(b)
+                sa, sb = seg(a, t), seg(b, t)
+                A = sa.frame(t, bool(TRANSITIONS[kind].get("mask")))
+                o = fx.transition(kind, A, sb.frame(t), (t - items[b]["s"] + pre) / (pre + post), dp=1 / FPS / (pre + post), primary=self.primary, accent=self.accent,
+                                  n=b, ma=sa.last, at_a=sa.main.at(t - items[a]["s"]), at_b=sb.main.at(t - items[b]["s"]))
             else:
                 o = seg(i, t).frame(t)
-            for k in [k for k in live if k < i - 1 or (k == i - 1 and t > items[i]["s"] + POST)]:
+                s = t - items[i]["s"]
+                if 0 < i < len(items) - 1 and s < 0.17 and items[i]["transition"] == "cut" and items[i]["effect"] not in ("punch_in", "shake", "burst", "split", "collage", "card_3d"):
+                    o = fx.move(o, 1 + 0.045 * (1 - s / 0.17) ** 3, at=live[i].main.at(s))  # a straight cut settles instead of just appearing
+            back = max(edge(i)[1], 0.01)
+            for k in [k for k in live if k < i - 1 or (k == i - 1 and t > items[i]["s"] + back)]:
                 live.pop(k).close()
             if items[i]["id"] == "end":
                 o = cv2.resize(cv2.GaussianBlur(cv2.resize(o, (self.w // 6, self.h // 6)), (0, 0), 5), (self.w, self.h))
+            elif "grade" not in self.off:
+                o = fx.grain(fx.vignette(o, 0.15), n, 2.6)
             yield o
         for s in live.values():
             s.close()
@@ -455,18 +383,31 @@ class Reel:
         return out
 
 
-def write_cube(g, path, n=17):
-    """The brand's grade as a standard .cube file."""
+def write_cube(g, path, n=33):
+    """The brand's grade as a standard .cube file: a film curve, tinted shadows, and skin kept natural."""
     x = np.linspace(0, 1, n)
     b, gr, r = np.meshgrid(x, x, x, indexing="ij")
-    c = np.stack([r, gr, b], -1).reshape(-1, 3)
-    c = c + g["warmth"] * np.array([0.09, 0.015, -0.10]) * (4 * c * (1 - c) * 0.5 + 0.5 * c)
+    src = np.stack([r, gr, b], -1).reshape(-1, 3)
+    c = src + g["warmth"] * np.array([0.09, 0.015, -0.10]) * (4 * src * (1 - src) * 0.5 + 0.5 * src)
     k = g["contrast"] * 1.2
     c = c + k * (c - 0.5) * 4 * c.clip(0, 1) * (1 - c.clip(0, 1))
     lum = c @ np.array([0.2126, 0.7152, 0.0722])
-    c = lum[:, None] + (c - lum[:, None]) * (1 + g["saturation"])
+    # Weak colours gain more than strong ones, so nothing turns to neon.
+    sat = (c.max(1) - c.min(1)).clip(0, 1)
+    c = lum[:, None] + (c - lum[:, None]) * (1 + g["saturation"] * (1.35 - 0.8 * sat))[:, None]
+    # Shadows lean cool and highlights warm by a hair, which separates people from backgrounds.
+    lo, hi = (1 - lum.clip(0, 1)) ** 3, lum.clip(0, 1) ** 2
+    c = c + 0.35 * (0.05 + abs(g["contrast"])) * (lo[:, None] * np.array([-0.035, 0.004, 0.045]) + hi[:, None] * np.array([0.03, 0.012, -0.03]))
     c = c + g["lift"] * 0.25 * (1 - c) ** 2
     c = c * (1 - 0.12 * max(0, g["fade"])) + 0.07 * max(0, g["fade"])
+    # Skin: orange hues of medium strength keep most of their own colour and only take the new brightness.
+    mx, mn = src.max(1), src.min(1)
+    d = np.maximum(mx - mn, 1e-6)
+    hue = np.where(mx == src[:, 0], (src[:, 1] - src[:, 2]) / d * 60, 999)
+    s = d / np.maximum(mx, 1e-6)
+    skin = np.exp(-(((hue - 23) / 13) ** 2)) * np.clip((s - 0.12) / 0.1, 0, 1) * np.clip((0.75 - s) / 0.15, 0, 1) * np.clip((mx - 0.15) / 0.15, 0, 1)
+    want = src * (np.maximum(c @ np.array([0.2126, 0.7152, 0.0722]), 0) / np.maximum(src @ np.array([0.2126, 0.7152, 0.0722]), 1e-4))[:, None]
+    c = c + (want - c) * (0.6 * skin)[:, None]
     Path(path).write_text(f"LUT_3D_SIZE {n}\n" + "\n".join("%.5f %.5f %.5f" % tuple(v) for v in c.clip(0, 1)))
 
 
@@ -491,9 +432,10 @@ def _overlays(jobs, workdir, share=1):
 
 
 def sfx_track(plan, total):
-    out = np.zeros(int(total * SR) + 2 * SR, np.float32)
-    for x in plan["sfx"]:
-        a = audio.sfx(x["kind"]) * audio.db(x["db"])
+    """All sound effects in stereo. The same sound never plays twice in exactly the same way."""
+    out = np.zeros((int(total * SR) + 3 * SR, 2), np.float32)
+    for n, x in enumerate(plan["sfx"]):
+        a = audio.sfx_stereo(x["kind"], n) * audio.db(x["db"])
         i = int(x["t"] * SR)
         out[i : i + len(a)] += a[: len(out) - i]
     return out[: int(total * SR)]
@@ -507,7 +449,7 @@ def mix(job: Job, plan, bed="bed"):
     out[: len(b)] += b
     a = audio.load(job.fetch(v["file"]))[:n]
     out[: len(a)] += a[:, None]
-    out += sfx_track(plan, plan["total"])[:n, None]
+    out += sfx_track(plan, plan["total"])[:n]
     return audio.level(out, -14, job.dir / f"lvl_{os.getpid()}.wav", -1.5)
 
 
@@ -524,7 +466,7 @@ def previews(job: Job, plan, items):
     reels = {n: Reel(job, plan, n, sc, final=False) for n in {i["reel"] for i in todo}}
     props = {n: r.props() for n, r in reels.items()}
     rng = lambda i: (fr(i["s"]), min(fr(i["e"]), fr(plan["total"])))
-    overlays([{"props": props[i["reel"]], "from": rng(i)[0], "to": rng(i)[1] - 1, "scale": sc, "out": str(job.dir / f"pv_{i['id']}.mov")} for i in todo], job.dir)
+    overlays([x for r in reels.values() for x in r.title_jobs(job.dir)] + [{"props": props[i["reel"]], "from": rng(i)[0], "to": rng(i)[1] - 1, "scale": sc, "out": str(job.dir / f"pv_{i['id']}.mov")} for i in todo], job.dir)
     snd = mix(job, plan)
 
     def one(i):
@@ -542,7 +484,7 @@ def sheet(job: Job, plan):
     cells = []
     for g in r.segs:
         t = g["s"] + (g["e"] - g["s"]) * 0.5
-        s = Seg(r, {**g, "effect": "none" if g["effect"] in ("cutout_pop", "before_after") else g["effect"], "second": None}, t)
+        s = Seg(r, {**g, "effect": "none" if EFFECTS[g["effect"]].get("mask") or EFFECTS[g["effect"]].get("more") else g["effect"], "second": None, "more": None}, t)
         cells.append(s.frame(t))
         s.close()
     cells += [np.zeros_like(cells[0])] * (-len(cells) % 10)
@@ -591,7 +533,7 @@ def teaser(job: Job, plan):
     R = Reel(job, plan, 1, 2 / 3)
     rg = [(fr(a), fr(b)) for a, b in teaser_ranges(job, plan)]
     pr = R.props()
-    overlays([{"props": pr, "from": a, "to": b - 1, "scale": 2 / 3, "out": str(job.dir / f"tz{i}.mov")} for i, (a, b) in enumerate(rg)], job.dir)
+    overlays(R.title_jobs(job.dir) + [{"props": pr, "from": a, "to": b - 1, "scale": 2 / 3, "out": str(job.dir / f"tz{i}.mov")} for i, (a, b) in enumerate(rg)], job.dir)
     lst = job.dir / "tz.txt"
     parts = []
     for i, (a, b) in enumerate(rg):
@@ -615,7 +557,7 @@ def full(job: Job, plan, reel):
     R = Reel(job, plan, reel)
     n = fr(plan["total"])
     tag = f"reel{reel}"
-    overlays([{"props": R.props(), "from": 0, "to": n - 1, "scale": 1, "out": str(job.dir / f"{tag}.mov")}], job.dir)
+    overlays(R.title_jobs(job.dir) + [{"props": R.props(), "from": 0, "to": n - 1, "scale": 1, "out": str(job.dir / f"{tag}.mov")}], job.dir)
     v = R.video(0, n, job.dir / f"{tag}_v.mp4", job.dir / f"{tag}.mov", 18, "medium")
     (job.dir / f"{tag}.mov").unlink()
     audio.save(job.dir / f"{tag}.wav", mix(job, plan))
